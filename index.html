@@ -1684,13 +1684,6 @@ function renderSettings() {
           <input class="fc" id="s-receipt" type="url" placeholder="https://drive.google.com/drive/folders/..." value="${ESC(D.profile.receiptFolderUrl||'')}">
           <div style="font-size:11px;color:var(--t2);margin-top:4px;">Google Drive, Dropbox, Notion 등 원하는 링크를 입력하세요.</div>
         </div>
-        <div class="fg">
-          <label class="fl">🤖 Anthropic API Key <span style="font-size:10px;color:var(--t3);font-weight:400;">(AI 요약 기능용)</span></label>
-          <input class="fc" id="s-apikey" type="password" placeholder="sk-ant-api03-..." value="${ESC(D.profile.apiKey||'')}">
-          <div style="font-size:11px;color:var(--t2);margin-top:4px;line-height:1.6;">
-            <a href="https://console.anthropic.com/keys" target="_blank" style="color:var(--p);">console.anthropic.com</a>에서 발급받으세요. 키는 브라우저에만 저장되며 외부로 전송되지 않습니다.
-          </div>
-        </div>
         <button class="btn btn-p" onclick="saveProfile()">저장</button>
       </div>
       <div class="card">
@@ -2248,11 +2241,9 @@ function saveProfile() {
   const name    = document.getElementById('s-name')?.value.trim() || '프리랜서님';
   const taxRate = parseFloat(document.getElementById('s-tax')?.value)||20;
   const receiptFolderUrl = document.getElementById('s-receipt')?.value.trim() || '';
-  const apiKey = document.getElementById('s-apikey')?.value.trim() || '';
   D.profile.name = name;
   D.profile.taxRate = taxRate;
   D.profile.receiptFolderUrl = receiptFolderUrl;
-  D.profile.apiKey = apiKey;
   saveD(); showToast('프로필이 저장됐습니다');
 }
 
@@ -2607,141 +2598,134 @@ function renderMiniLine(canvasId, labels, data) {
 /* ================================================
    AI SUMMARY (Claude API)
    ================================================ */
-async function fetchAISummary() {
+function fetchAISummary() {
   const card = document.getElementById('ai-summary-body');
   const btn  = document.getElementById('ai-refresh-btn');
   if (!card) return;
 
-  // 로딩 상태
-  card.innerHTML = `<div style="display:flex;align-items:center;gap:10px;padding:12px 0;color:var(--t2);">
-    <div class="ai-spin"></div>
-    <span style="font-size:13px;">재무 데이터를 분석하고 있습니다...</span>
-  </div>`;
-  if (btn) btn.disabled = true;
-
-  // 재무 데이터 컨텍스트 구성
+  // 분석 데이터 수집
   const now = new Date(), cy = SEL_YEAR, cm = now.getMonth()+1;
   const ytxs = txForYear(cy);
   const mtxs = txForMonth(cy, cm);
   const md   = monthlyData(cy);
+
   const mInc = incSum(mtxs), mExp = expSum(mtxs), mNet = mInc - mExp;
-  const tInc = incSum(ytxs), tExp = expSum(ytxs);
-  const fixedTotal = activeFixedTotal();
-  const taxRate = D.profile.taxRate || 20;
-  const odInvs = D.invoices.filter(i => i.status === 'overdue');
-  const pendInvs = D.invoices.filter(i => i.status === 'pending');
+  const tInc = incSum(ytxs), tExp = expSum(ytxs), tNet = tInc - tExp;
+  const pr   = tInc > 0 ? Math.round(tNet/tInc*100) : 0;
 
-  // 월별 수입 요약
-  const monthSummary = md.filter(m => m.income > 0)
-    .map(m => `${m.m}월: 수입 ${W(m.income)}, 지출 ${W(m.expense)}, 순수입 ${W(m.income-m.expense)}`)
-    .join(' / ');
+  const fixedTotal  = activeFixedTotal();
+  const taxRate     = D.profile.taxRate || 20;
+  const taxRec      = mNet > 0 ? Math.round(mNet*(taxRate/100)) : 0;
+  const taxRes      = D.taxReserved[YMKEY(cy,cm)] || 0;
+  const odInvs      = D.invoices.filter(i => i.status==='overdue');
+  const pendInvs    = D.invoices.filter(i => i.status==='pending');
+  const odTotal     = odInvs.reduce((s,i)=>s+(i.amount||0),0);
+  const pendTotal   = pendInvs.reduce((s,i)=>s+(i.amount||0),0);
 
-  // 지출 카테고리
+  // 이전 달 수입과 비교
+  const prevM   = cm===1 ? 12 : cm-1;
+  const prevY   = cm===1 ? cy-1 : cy;
+  const prevTxs = txForMonth(prevY, prevM);
+  const prevInc = incSum(prevTxs);
+  const incChange = prevInc > 0 ? Math.round((mInc-prevInc)/prevInc*100) : null;
+
+  // 주요 지출 카테고리
   const catMap = {};
-  ytxs.filter(t => t.type==='expense').forEach(t => { const c=t.category||'기타'; catMap[c]=(catMap[c]||0)+(t.amount||0); });
-  const topExp = Object.entries(catMap).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([k,v])=>`${k} ${W(v)}`).join(', ');
+  ytxs.filter(t=>t.type==='expense'&&!t.personal).forEach(t=>{
+    const c=t.category||'기타'; catMap[c]=(catMap[c]||0)+(t.amount||0);
+  });
+  const topCat = Object.entries(catMap).sort((a,b)=>b[1]-a[1])[0];
 
-  // 프로젝트
-  const prjSummary = D.projects.slice(0,5).map(p => {
-    const earned = ytxs.filter(t=>t.type==='income'&&t.project===p.id).reduce((s,t)=>s+(t.amount||0),0);
-    const st = PSTAT[p.status]?.l || p.status;
-    return `${p.name}(${p.client||'—'}, ${st}, 계약 ${W(p.contractAmount)}, 수령 ${W(earned)})`;
-  }).join(' / ');
+  // 고정비 비율
+  const fixedPct = mInc > 0 ? Math.round(fixedTotal/mInc*100) : 0;
 
-  const prompt = `당신은 프리랜서 재무 관리 전문가입니다. 아래는 ${cy}년 ${cm}월 기준 프리랜서의 재무 현황입니다. 한국어로 간결하고 실용적인 요약을 작성해주세요.
+  // 월별 수입 추세 (마지막 3개월)
+  const recentMonths = md.filter(m=>m.income>0).slice(-3);
+  const isTrendUp = recentMonths.length >= 2 &&
+    recentMonths[recentMonths.length-1].income > recentMonths[0].income;
 
-[연간 현황]
-- 총 수입: ${W(tInc)}, 총 지출(업무): ${W(tExp)}, 순수익: ${W(tInc-tExp)}
-- 수익률: ${tInc>0?Math.round((tInc-tExp)/tInc*100):0}%
-
-[이번 달 (${cm}월)]
-- 수입: ${W(mInc)}, 지출: ${W(mExp)}, 순수입: ${W(mNet)}
-- 월 고정비: ${W(fixedTotal)}, 세율: ${taxRate}%, 세금 적립 권장: ${W(mNet>0?Math.round(mNet*(taxRate/100)):0)}
-
-[월별 수입 흐름]
-${monthSummary || '데이터 없음'}
-
-[주요 지출 카테고리]
-${topExp || '데이터 없음'}
-
-[프로젝트 현황]
-${prjSummary || '프로젝트 없음'}
-
-[미수금 & 연체]
-- 연체: ${odInvs.length}건 합계 ${W(odInvs.reduce((s,i)=>s+(i.amount||0),0))}
-- 입금대기: ${pendInvs.length}건 합계 ${W(pendInvs.reduce((s,i)=>s+(i.amount||0),0))}
-
-다음 형식으로 작성해주세요:
-1. **한 줄 요약** (현재 재무 상태를 한 문장으로)
-2. **잘하고 있는 점** (2-3가지 bullet)
-3. **주의할 점** (2-3가지 bullet, 있을 경우)
-4. **이번 달 액션 아이템** (가장 중요한 것 1-2가지)
-
-각 섹션은 짧고 구체적으로. 숫자와 금액을 적극 활용해주세요.`;
-
-  try {
-    const apiKey = D.profile.apiKey?.trim();
-    if (!apiKey) {
-      card.innerHTML = `
-        <div style="padding:14px;background:var(--p50);border-radius:var(--r8);font-size:13px;color:var(--p);line-height:1.7;">
-          💡 AI 요약을 사용하려면 <strong>설정</strong>에서 Anthropic API 키를 입력해주세요.<br>
-          <a href="https://console.anthropic.com/keys" target="_blank" style="color:var(--p);font-weight:600;">console.anthropic.com →</a>에서 무료로 발급받을 수 있습니다.
-        </div>`;
-      if (btn) btn.disabled = false;
-      return;
-    }
-
-    const res = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01',
-        'anthropic-dangerous-direct-browser-access': 'true',
-      },
-      body: JSON.stringify({
-        model: 'claude-sonnet-4-20250514',
-        max_tokens: 1000,
-        messages: [{ role: 'user', content: prompt }]
-      })
-    });
-
-    if (!res.ok) {
-      const errData = await res.json().catch(()=>({}));
-      throw new Error(errData.error?.message || `API 오류 ${res.status}`);
-    }
-    const data = await res.json();
-    const text = data.content?.find(b => b.type === 'text')?.text || '';
-
-    // 마크다운 → HTML 변환
-    const html = text
-      .split('\n')
-      .map(line => {
-        line = line.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-        if (/^#+\s/.test(line)) return `<p style="font-weight:600;margin-top:10px;margin-bottom:4px;">${line.replace(/^#+\s/,'')}</p>`;
-        if (/^[\-\*\•]\s/.test(line)) return `<p style="padding-left:14px;position:relative;">• ${line.replace(/^[\-\*\•]\s/,'')}</p>`;
-        if (/^\d+\.\s/.test(line)) return `<p style="margin-top:12px;"><strong>${line.replace(/^(\d+)\.\s\*\*(.+?)\*\*/, '$1. $2')}</strong></p>`;
-        if (line.trim() === '') return '';
-        return `<p>${line}</p>`;
-      })
-      .filter(Boolean)
-      .join('');
-
+  // 데이터 없을 때
+  if (tInc === 0 && D.transactions.length === 0) {
     card.innerHTML = `
-      <div class="ai-text">${html}</div>
-      <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--p100);font-size:11px;color:var(--t3);display:flex;align-items:center;gap:6px;">
-        <span>✨</span>
-        <span>Claude가 ${cy}년 ${cm}월 기준 데이터를 분석했습니다.</span>
+      <div style="padding:14px;background:var(--bg);border-radius:var(--r8);font-size:13px;color:var(--t2);line-height:1.7;text-align:center;">
+        📊 아직 데이터가 없어요.<br>
+        <strong>설정 → 샘플 데이터 채우기</strong>를 누르거나 수입/지출을 입력하면 분석이 시작됩니다.
       </div>`;
-  } catch(e) {
-    card.innerHTML = `
-      <div style="padding:12px;background:var(--rbg);border-radius:var(--r8);font-size:13px;color:var(--r);margin-bottom:8px;">
-        ⚠️ AI 분석을 불러오지 못했습니다. 인터넷 연결을 확인하거나 잠시 후 다시 시도해주세요.
-      </div>
-      <div style="font-size:12px;color:var(--t3);">오류: ${e.message}</div>`;
-  } finally {
     if (btn) btn.disabled = false;
+    return;
   }
+
+  // ── 한 줄 요약 ──────────────────────────────────────────────────
+  let oneLiner = '';
+  if (odTotal > 0 && pr < 30) {
+    oneLiner = `연체 미수금 ${W(odTotal)}이 있고 수익률이 ${pr}%로 낮아 즉각적인 관리가 필요합니다.`;
+  } else if (pr >= 60) {
+    oneLiner = `수익률 ${pr}%로 매우 건강한 재무 상태입니다. ${isTrendUp?'수입도 꾸준히 증가 중이에요.':'현재 흐름을 유지하세요.'}`;
+  } else if (pr >= 40) {
+    oneLiner = `수익률 ${pr}%로 양호한 상태이며${incChange!==null?(incChange>0?` 전월 대비 수입이 ${incChange}% 증가했습니다.`:` 전월 대비 수입이 ${Math.abs(incChange)}% 감소했습니다.`):', 꾸준한 관리가 중요합니다.'}`;
+  } else if (tInc > 0) {
+    oneLiner = `수익률 ${pr}%로 개선 여지가 있습니다. 지출 구조를 점검해 보세요.`;
+  } else {
+    oneLiner = `${cy}년 ${cm}월 기준 재무 현황을 분석했습니다.`;
+  }
+
+  // ── 잘하고 있는 점 ────────────────────────────────────────────
+  const goods = [];
+  if (pr >= 50) goods.push(`수익률 <strong>${pr}%</strong>로 업계 평균(40~50%)을 상회합니다.`);
+  if (fixedPct > 0 && fixedPct <= 25) goods.push(`월 고정비가 수입의 <strong>${fixedPct}%</strong>로 적정 수준(25% 이하)입니다.`);
+  if (taxRes >= taxRec && taxRec > 0) goods.push(`이번 달 세금 적립 목표 <strong>${W(taxRec)}</strong>를 달성했습니다.`);
+  if (isTrendUp) goods.push(`최근 ${recentMonths.length}개월 수입이 꾸준히 증가하고 있습니다.`);
+  if (D.projects.filter(p=>p.status==='active').length > 0)
+    goods.push(`현재 <strong>${D.projects.filter(p=>p.status==='active').length}개</strong> 프로젝트가 진행 중입니다.`);
+  if (incChange !== null && incChange > 10)
+    goods.push(`전월 대비 수입이 <strong>${incChange}%</strong> 증가했습니다.`);
+  if (!goods.length) goods.push(`${cy}년 총 수입 <strong>${W(tInc)}</strong>을 기록 중입니다.`);
+
+  // ── 주의할 점 ─────────────────────────────────────────────────
+  const warnings = [];
+  if (odTotal > 0)
+    warnings.push(`연체 인보이스 <strong>${odInvs.length}건 (${W(odTotal)})</strong> — 즉시 리마인더 발송이 필요합니다.`);
+  if (pendTotal > 0)
+    warnings.push(`입금 대기 중인 미수금 <strong>${W(pendTotal)}</strong> — 지급기한을 확인하세요.`);
+  if (fixedPct > 25)
+    warnings.push(`고정비가 수입의 <strong>${fixedPct}%</strong>로 권장 기준(25%)을 초과합니다.`);
+  if (taxRes < taxRec && taxRec > 0)
+    warnings.push(`이번 달 세금 적립이 <strong>${W(taxRec-taxRes)}</strong> 부족합니다.`);
+  if (incChange !== null && incChange < -15)
+    warnings.push(`전월 대비 수입이 <strong>${Math.abs(incChange)}%</strong> 감소했습니다. 수주 파이프라인을 점검하세요.`);
+
+  // ── 액션 아이템 ───────────────────────────────────────────────
+  const actions = [];
+  if (odTotal > 0) actions.push(`🚨 <strong>${odInvs[0]?.client||'클라이언트'}</strong>에게 연체 안내 발송`);
+  if (taxRes < taxRec && taxRec > 0) actions.push(`💰 세금 <strong>${W(taxRec-taxRes)}</strong> 추가 적립`);
+  if (fixedPct > 25) actions.push(`✂️ 고정비 항목 검토 — 불필요한 구독 해지`);
+  if (pendTotal > 0 && !odTotal) actions.push(`📋 미수금 <strong>${W(pendTotal)}</strong> 입금 일정 확인`);
+  if (!actions.length && topCat) actions.push(`📊 최대 지출 항목 <strong>${topCat[0]} (${W(topCat[1])})</strong> 최적화 검토`);
+  if (!actions.length) actions.push(`✅ 현재 재무 상태가 양호합니다. 다음 달 목표를 설정해 보세요.`);
+
+  // ── HTML 렌더링 ───────────────────────────────────────────────
+  const section = (title, emoji, items, color='var(--t1)') => `
+    <div style="margin-bottom:14px;">
+      <div style="font-size:11px;font-weight:600;color:var(--t2);text-transform:uppercase;letter-spacing:.05em;margin-bottom:7px;">${emoji} ${title}</div>
+      ${items.map(i=>`
+        <div style="display:flex;gap:8px;margin-bottom:5px;font-size:13px;line-height:1.6;">
+          <span style="color:var(--t3);flex-shrink:0;">•</span>
+          <span>${i}</span>
+        </div>`).join('')}
+    </div>`;
+
+  card.innerHTML = `
+    <div style="padding:12px 0 4px;border-bottom:1px solid var(--p100);margin-bottom:14px;">
+      <p style="font-size:13px;line-height:1.7;color:var(--t1);">${oneLiner}</p>
+    </div>
+    ${section('잘하고 있는 점', '✅', goods.slice(0,3))}
+    ${warnings.length ? section('주의할 점', '⚠️', warnings.slice(0,3)) : ''}
+    ${section('이번 달 액션 아이템', '📌', actions.slice(0,2))}
+    <div style="padding-top:10px;border-top:1px solid var(--p100);font-size:11px;color:var(--t3);display:flex;align-items:center;gap:6px;">
+      <span>✨</span><span>${cy}년 ${cm}월 기준 데이터 자동 분석 · ↻ 버튼으로 새로 분석</span>
+    </div>`;
+
+  if (btn) btn.disabled = false;
 }
 
 /* ================================================
