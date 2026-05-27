@@ -621,19 +621,19 @@ function getSelectedCat(selId, type) {
    CONSTANTS
    ================================================ */
 const PAGES = [
-  {id:'dashboard', label:'대시보드',    icon:'grid'},
+  {id:'dashboard',    label:'대시보드',    icon:'grid'},
   {id:'transactions', label:'수입/지출',   icon:'arrows'},
-  {id:'fixedcosts',   label:'고정비',     icon:'repeat'},
-  {id:'projects',     label:'프로젝트',   icon:'brief'},
-  {id:'invoices',     label:'인보이스',   icon:'file'},
-  {id:'tax',          label:'세금 적립',  icon:'pct'},
+  {id:'fixedcosts',   label:'고정비',      icon:'repeat'},
   {id:'clients',      label:'클라이언트',  icon:'users'},
+  {id:'invoices',     label:'인보이스',    icon:'file'},
+  {id:'tax',          label:'세금 적립',   icon:'pct'},
+  {id:'assets',       label:'자산 관리',   icon:'forecast'},
 ];
 
 const PAGE_TITLES = {
   dashboard:'대시보드', transactions:'수입/지출 내역', fixedcosts:'고정비 관리',
-  projects:'프로젝트', invoices:'인보이스 & 미수금', tax:'세금 적립',
-  clients:'클라이언트 관리', settings:'설정',
+  clients:'클라이언트 & 프로젝트', invoices:'인보이스 & 미수금', tax:'세금 적립',
+  assets:'자산 관리', settings:'설정',
 };
 
 const ECATS = ['소프트웨어/구독','장비/하드웨어','통신비','사무용품','교육/자기계발','마케팅/홍보','세무/법무','서버/도메인','교통/출장','식비(업무)','작업실/사무실','기타'];
@@ -674,6 +674,8 @@ const DEFAULT_DATA = {
   invoices: [],
   taxReserved: {},
   clients: [],
+  assets: [],
+  savingsGoal: 30,
   customCats: {expense:[], income:[], fixed:[]},
 };
 
@@ -692,6 +694,8 @@ function loadD() {
         invoices:     Array.isArray(parsed.invoices)     ? parsed.invoices     : [],
         taxReserved:  parsed.taxReserved && typeof parsed.taxReserved === 'object' ? parsed.taxReserved : {},
         clients:      Array.isArray(parsed.clients) ? parsed.clients : [],
+        assets:       Array.isArray(parsed.assets)  ? parsed.assets  : [],
+        savingsGoal:  typeof parsed.savingsGoal === 'number' ? parsed.savingsGoal : 30,
         customCats:   parsed.customCats && typeof parsed.customCats==='object' ? {
           expense: Array.isArray(parsed.customCats.expense) ? parsed.customCats.expense : [],
           income:  Array.isArray(parsed.customCats.income)  ? parsed.customCats.income  : [],
@@ -837,10 +841,11 @@ function renderPage() {
     case 'dashboard':    renderDashboard();    break;
     case 'transactions': renderTransactions(); break;
     case 'fixedcosts':   renderFixedCosts();   break;
-    case 'projects':     renderProjects();     break;
+    case 'projects':     goTo('clients');      break;
     case 'invoices':     renderInvoices();     break;
     case 'tax':          renderTax();          break;
     case 'clients':      renderClients();      break;
+    case 'assets':       renderAssets();       break;
     case 'settings':     renderSettings();     break;
     default:             renderDashboard();
   }
@@ -873,13 +878,12 @@ function renderDashboard() {
     const c = t.category||'기타'; eCatMap[c] = (eCatMap[c]||0) + (t.amount||0);
   });
 
-  // 프로젝트별 수입 합계 (연간)
-  const prjList = D.projects.map(p => ({
-    name: p.name,
-    status: p.status,
-    contract: p.contractAmount||0,
-    earned: ytxs.filter(t=>t.type==='income'&&t.project===p.id).reduce((s,t)=>s+(t.amount||0),0),
-  })).filter(p=>p.earned>0||p.contract>0).sort((a,b)=>b.earned-a.earned).slice(0,7);
+  // 클라이언트별 수입 합계 (연간)
+  const prjList = getAllClientNames().map(name => ({
+    name,
+    status: D.clients.find(cl=>cl.name===name)?.status||'active',
+    earned: ytxs.filter(t=>t.type==='income'&&t.clientName===name&&t.status==='completed').reduce((s,t)=>s+(t.amount||0),0),
+  })).filter(p=>p.earned>0).sort((a,b)=>b.earned-a.earned).slice(0,7);
   const totalPrjEarned = prjList.reduce((s,p)=>s+p.earned, 0) || 1;
 
   const activePrj = D.projects.filter(p => ['active','pending'].includes(p.status)).slice(0,4);
@@ -966,7 +970,10 @@ function renderDashboard() {
 
   // 프로젝트 도넛 차트 섹션
   const prjDonutData = {};
-  prjList.filter(p=>p.earned>0).forEach(p => { prjDonutData[p.name] = p.earned; });
+  getAllClientNames().forEach(name=>{
+    const earned=ytxs.filter(t=>t.type==='income'&&t.clientName===name&&t.status==='completed').reduce((s,t)=>s+(t.amount||0),0);
+    if(earned>0) prjDonutData[name]=earned;
+  });
   const prjChartSection = Object.keys(prjDonutData).length === 0
     ? `<div class="es"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg><p>프로젝트 수입 데이터가 없습니다.</p><p class="es-hint">수입 내역에서 프로젝트를 연결해 주세요.</p></div>`
     : `<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:center;">
@@ -1016,25 +1023,25 @@ function renderDashboard() {
         <span style="font-size:11px;color:var(--t2);">— 발행된 인보이스 + 진행 중 프로젝트 기준</span>
       </div>
       <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px;">
-        <div style="background:#fff;border:1px solid var(--bd);border-radius:var(--r8);padding:14px;">
-          <div style="font-size:11px;color:var(--t2);margin-bottom:5px;">이번 달 (${cm}월) 예상 수령</div>
-          <div style="font-size:18px;font-weight:700;color:var(--g);">${W(forecast.dueThisMonth)}</div>
-          <div style="font-size:11px;color:var(--t3);margin-top:3px;">기한 도래 인보이스</div>
+        <div style="background:var(--gbg);border:1px solid #BBF7D0;border-radius:var(--r8);padding:14px;">
+          <div style="font-size:11px;color:var(--t2);margin-bottom:5px;">이번 달 (${cm}월) 입금 완료</div>
+          <div style="font-size:18px;font-weight:700;color:var(--g);">${W(forecast.thisMonthDone)}</div>
+          <div style="font-size:11px;color:var(--t3);margin-top:3px;">완료 처리된 수입 기준</div>
+        </div>
+        <div style="background:var(--p50);border:1px solid var(--p100);border-radius:var(--r8);padding:14px;">
+          <div style="font-size:11px;color:var(--t2);margin-bottom:5px;">3개월 평균 수입</div>
+          <div style="font-size:18px;font-weight:700;color:var(--p);">${W(forecast.avgMonthly)}</div>
+          <div style="font-size:11px;color:var(--t3);margin-top:3px;">최근 3개월 완료 기준</div>
+        </div>
+        <div style="background:${forecast.pendingIncome>0?'var(--wbg)':'#fff'};border:1px solid ${forecast.pendingIncome>0?'#FDE68A':'var(--bd)'};border-radius:var(--r8);padding:14px;cursor:pointer;" onclick="goTo('transactions')">
+          <div style="font-size:11px;color:var(--t2);margin-bottom:5px;">입금 대기 중</div>
+          <div style="font-size:18px;font-weight:700;color:${forecast.pendingIncome>0?'var(--w)':'var(--t2)'};">${W(forecast.pendingIncome)}</div>
+          <div style="font-size:11px;color:var(--p);margin-top:3px;">수입 내역 확인 →</div>
         </div>
         <div style="background:#fff;border:1px solid var(--bd);border-radius:var(--r8);padding:14px;">
-          <div style="font-size:11px;color:var(--t2);margin-bottom:5px;">다음 달 (${forecast.nm}월) 예상 수령</div>
-          <div style="font-size:18px;font-weight:700;color:var(--p);">${W(forecast.dueNextMonth)}</div>
-          <div style="font-size:11px;color:var(--t3);margin-top:3px;">기한 도래 인보이스</div>
-        </div>
-        <div style="background:#fff;border:1px solid var(--bd);border-radius:var(--r8);padding:14px;">
-          <div style="font-size:11px;color:var(--t2);margin-bottom:5px;">프로젝트 잔여 수령 예정</div>
-          <div style="font-size:18px;font-weight:700;">${W(forecast.projRemaining)}</div>
-          <div style="font-size:11px;color:var(--t3);margin-top:3px;">진행 중 프로젝트</div>
-        </div>
-        <div style="background:${forecast.totalPending>0?'var(--wbg)':'#fff'};border:1px solid ${forecast.totalPending>0?'#FDE68A':'var(--bd)'};border-radius:var(--r8);padding:14px;cursor:pointer;" onclick="goTo('invoices')">
-          <div style="font-size:11px;color:var(--t2);margin-bottom:5px;">전체 미수금</div>
-          <div style="font-size:18px;font-weight:700;color:${forecast.totalPending>0?'var(--w)':'var(--t2)'};">${W(forecast.totalPending)}</div>
-          <div style="font-size:11px;color:var(--p);margin-top:3px;">인보이스 확인 →</div>
+          <div style="font-size:11px;color:var(--t2);margin-bottom:5px;">다음 달 (${forecast.nm}월) 예정</div>
+          <div style="font-size:18px;font-weight:700;">${W(forecast.nextMonthExpect)}</div>
+          <div style="font-size:11px;color:var(--t3);margin-top:3px;">대기 중 수입 날짜 기준</div>
         </div>
       </div>
     </div>
@@ -1197,7 +1204,7 @@ function renderTransactions() {
         ? `<div class="es"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 9h6M9 13h6M9 17h4"/></svg><p>해당 조건의 거래 내역이 없습니다.</p><p class="es-hint">상단 '내역 추가' 버튼을 눌러 추가하세요.</p></div>`
         : `<div class="tw"><table>
             <thead><tr>
-              <th>날짜</th><th>구분</th><th>내용</th><th>프로젝트</th><th>카테고리</th>
+              <th>날짜</th><th>구분</th><th>내용</th><th>클라이언트</th><th>카테고리</th>
               <th style="text-align:right;">금액</th><th>상태</th><th>메모</th><th></th>
             </tr></thead>
             <tbody>${txs.map(t => {
@@ -1213,7 +1220,7 @@ function renderTransactions() {
                   </span>
                 </td>
                 <td style="max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${ESC(t.name||'—')}</td>
-                <td style="font-size:12px;color:var(--t2);">${proj ? ESC(proj.name) : '—'}</td>
+                <td style="font-size:12px;color:var(--t2);">${ESC(t.clientName||'—')}</td>
                 <td><span class="bdg bg" style="font-size:10px;">${ESC(t.category||'—')}</span></td>
                 <td style="text-align:right;font-weight:600;color:${t.type==='income'?'var(--p)':expColor};">${t.type==='expense'?'−':''}${W(t.amount)}</td>
                 <td><span class="bdg ${st.c}">${st.l}</span></td>
@@ -1446,7 +1453,7 @@ function renderKanbanHTML(byS) {
           <div style="font-size:12px;margin-bottom:5px;">계약금 <strong>${W(p.contractAmount)}</strong>${pr!==null?` | 수익률 <strong style="color:var(--g);">${pr}%</strong>`:''}</div>
           ${s!=='completed'?`<div style="font-size:11px;color:var(--t2);margin-bottom:4px;">진행률 ${prog}%</div><div class="pb"><div class="pf" style="width:${prog}%;background:var(--p);"></div></div>`:''}
           <div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--bd2);">
-            <button class="btn btn-s btn-sm" style="font-size:11px;width:100%;" onclick="event.stopPropagation();openTxModalForProject('${p.id}')">💰 수입 기록</button>
+
           </div>
         </div>`;
       }).join('')}
@@ -1479,7 +1486,7 @@ function renderProjListHTML() {
         <td>
           <div style="display:flex;gap:2px;">
             <button class="ib" onclick="openProjModal('${p.id}')" title="수정">${ICO.edit}</button>
-            <button class="ib" onclick="openTxModalForProject('${p.id}')" title="수입 기록" style="color:var(--g);">💰</button>
+
             <button class="ib ibd" onclick="deleteProj('${p.id}')" title="삭제">${ICO.trash}</button>
           </div>
         </td>
@@ -1761,6 +1768,33 @@ function ovClose(e)   { if (e.target.id === 'mo-ov') closeModal(); }
 /* ================================================
    TX MODAL
    ================================================ */
+
+// 클라이언트 이름 목록 반환 (저장된 것 + 트랜잭션에서 파생)
+function getAllClientNames() {
+  const names = new Set(D.clients.map(c=>c.name));
+  D.transactions.forEach(t=>{ if(t.clientName) names.add(t.clientName); });
+  D.invoices.forEach(i=>{ if(i.client) names.add(i.client); });
+  return [...names].sort();
+}
+
+function addClientFromTx() {
+  const sel = document.getElementById('tx-client');
+  const inp = document.getElementById('tx-client-new');
+  const wrap = document.getElementById('tx-client-new-wrap');
+  if (!inp||!sel) return;
+  const name = inp.value.trim();
+  if (!name) return;
+  // add option if not exists
+  const existing = [...sel.options].find(o=>o.value===name);
+  if (!existing) {
+    const opt = document.createElement('option');
+    opt.value = name; opt.textContent = name; opt.selected = true;
+    sel.insertBefore(opt, sel.querySelector('option[value="__new__"]'));
+  }
+  sel.value = name;
+  wrap.style.display = 'none';
+}
+
 function openTxModal(id) {
   const t = id ? D.transactions.find(x => x.id === id) : null;
   const isExp = t?.type === 'expense';
@@ -1803,18 +1837,22 @@ ${catSelectHtml('tx-cat', t?.type==='income'?'income':'expense', t?.category||''
       </div>
       <div class="fr">
         <div class="fg">
-          <label class="fl">프로젝트 연결</label>
-          <select class="fc" id="tx-proj">
+          <label class="fl">클라이언트 연결</label>
+          <select class="fc" id="tx-client" onchange="if(this.value==='__new__'){document.getElementById('tx-client-new-wrap').style.display='';document.getElementById('tx-client-new').focus();}else{document.getElementById('tx-client-new-wrap').style.display='none';}">
             <option value="">— 없음 —</option>
-            ${D.projects.map(p=>`<option value="${p.id}" ${t?.project===p.id?'selected':''}>${ESC(p.name)}</option>`).join('')}
+            ${getAllClientNames().map(n=>`<option value="${ESC(n)}" ${(t?.clientName||t?.client||'')=== n?'selected':''}>${ESC(n)}</option>`).join('')}
+            <option value="__new__">＋ 새 클라이언트</option>
           </select>
+          <div id="tx-client-new-wrap" style="margin-top:6px;display:none;">
+            <input class="fc" id="tx-client-new" type="text" placeholder="새 클라이언트명" onblur="addClientFromTx()">
+          </div>
         </div>
         <div class="fg">
           <label class="fl">상태</label>
           <select class="fc" id="tx-status">
-            <option value="completed" ${!t||t.status==='completed'?'selected':''}>완료</option>
-            <option value="pending"   ${t?.status==='pending'?'selected':''}>입금 대기</option>
-            <option value="overdue"   ${t?.status==='overdue'?'selected':''}>연체</option>
+            <option value="completed" ${!t||t.status==='completed'?'selected':''}>✅ 입금 완료</option>
+            <option value="pending"   ${t?.status==='pending'?'selected':''}>⏳ 입금 대기</option>
+            <option value="overdue"   ${t?.status==='overdue'?'selected':''}>🔴 연체</option>
           </select>
         </div>
       </div>
@@ -1848,7 +1886,8 @@ function saveTx(id) {
   const amount   = parseMoney(document.getElementById('tx-amount')?.value);
   const type_val = document.getElementById('tx-type')?.value;
   const cat      = getSelectedCat('tx-cat', type_val==='income'?'income':'expense');
-  const proj     = document.getElementById('tx-proj')?.value;
+  const clientSel= document.getElementById('tx-client')?.value;
+  const clientName = clientSel==='__new__' ? (document.getElementById('tx-client-new')?.value.trim()||'') : clientSel;
   const status   = document.getElementById('tx-status')?.value;
   const memo     = document.getElementById('tx-memo')?.value.trim();
   const personal = type==='expense' && document.getElementById('tx-personal')?.value === '1';
@@ -1858,9 +1897,13 @@ function saveTx(id) {
 
   if (id) {
     const tx = D.transactions.find(t => t.id === id);
-    if (tx) Object.assign(tx, {date,type,name,amount,category:cat,project:proj,status,memo,personal});
+    if (tx) Object.assign(tx, {date,type,name,amount,category:cat,clientName,status,memo,personal});
   } else {
-    D.transactions.push({id:GID(),date,type,name,amount,category:cat,project:proj,status,memo,personal});
+    D.transactions.push({id:GID(),date,type,name,amount,category:cat,clientName,status,memo,personal});
+  }
+  // 새 클라이언트 자동 추가
+  if (clientName && !D.clients.find(cl=>cl.name===clientName)) {
+    D.clients.push({id:GID(),name:clientName,contact:'',email:'',memo:'',contractType:'project',status:'active',workCats:[]});
   }
   saveD(); closeModal();
   if (CUR === 'transactions') renderTransactions();
@@ -1907,22 +1950,7 @@ function recordFixedCosts() {
 }
 
 // 프로젝트와 연결된 수입 기록 모달 (프로젝트 자동 선택)
-function openTxModalForProject(projectId) {
-  openTxModal(null);
-  // 모달이 렌더된 후 프로젝트·타입·카테고리 자동 설정
-  requestAnimationFrame(() => {
-    const typeEl = document.getElementById('tx-type');
-    const projEl = document.getElementById('tx-proj');
-    const catEl  = document.getElementById('tx-cat');
-    if (typeEl) { typeEl.value = 'income'; updateTxCats(); }
-    if (projEl) projEl.value = projectId;
-    if (catEl)  catEl.value = '개발';
-    // 프로젝트명을 내용란에 자동 채우기
-    const proj = D.projects.find(p => p.id === projectId);
-    const nameEl = document.getElementById('tx-name');
-    if (proj && nameEl && !nameEl.value) nameEl.value = proj.name + ' 수입';
-  });
-}
+function openTxModalForProject(pid) { openTxModal(null); }
 
 /* ================================================
    FIXED COST MODAL
@@ -2350,14 +2378,14 @@ function loadSample() {
     {id:'p4',name:'B브랜드 브로셔',client:'B브랜드',contractAmount:550000,estimatedCost:80000,actualCost:70000,status:'active',startDate:`${y}-05-01`,endDate:`${y}-05-31`,memo:''},
   ];
   const st = [
-    {id:'t1',date:`${y}-05-28`,type:'income',name:'핀테크A 1차 인보이스',amount:2200000,category:'개발',project:'p1',status:'completed',memo:''},
+    {id:'t1',date:`${y}-05-28`,type:'income',name:'핀테크A 1차 인보이스',amount:2200000,category:'개발',clientName:'핀테크A',status:'completed',memo:''},
     {id:'t2',date:`${y}-05-25`,type:'expense',name:'어도비 CC 구독',amount:84000,category:'소프트웨어/구독',project:'',status:'completed',memo:'Creative Cloud All Apps'},
-    {id:'t3',date:`${y}-05-20`,type:'income',name:'그로브 계약금',amount:1900000,category:'디자인',project:'p3',status:'overdue',memo:'잔금 미수령'},
+    {id:'t3',date:`${y}-05-20`,type:'income',name:'그로브 계약금',amount:1900000,category:'디자인',clientName:'그로브 Inc.',status:'overdue',memo:'잔금 미수령'},
     {id:'t4',date:`${y}-05-18`,type:'expense',name:'노션 연간 구독',amount:120000,category:'소프트웨어/구독',project:'',status:'completed',memo:''},
-    {id:'t5',date:`${y}-05-15`,type:'income',name:'B브랜드 2차 인보이스',amount:1100000,category:'디자인',project:'p4',status:'completed',memo:''},
-    {id:'t6',date:`${y}-04-25`,type:'income',name:'쇼핑몰 1차 기성금',amount:1300000,category:'개발',project:'p2',status:'completed',memo:''},
+    {id:'t5',date:`${y}-05-15`,type:'income',name:'B브랜드 2차 인보이스',amount:1100000,category:'디자인',clientName:'B브랜드',status:'completed',memo:''},
+    {id:'t6',date:`${y}-04-25`,type:'income',name:'쇼핑몰 1차 기성금',amount:1300000,category:'개발',clientName:'C쇼핑',status:'completed',memo:''},
     {id:'t7',date:`${y}-04-15`,type:'expense',name:'피그마 구독',amount:180000,category:'소프트웨어/구독',project:'',status:'completed',memo:'Annual plan'},
-    {id:'t8',date:`${y}-03-20`,type:'income',name:'그로브 1차',amount:2000000,category:'디자인',project:'p3',status:'completed',memo:''},
+    {id:'t8',date:`${y}-03-20`,type:'income',name:'그로브 1차',amount:2000000,category:'디자인',clientName:'그로브 Inc.',status:'completed',memo:''},
     {id:'t9',date:`${y}-03-10`,type:'expense',name:'AWS 서버',amount:85000,category:'서버/도메인',project:'p1',status:'completed',memo:''},
     {id:'t10',date:`${y}-02-28`,type:'income',name:'강의 수익',amount:1200000,category:'강의/교육',project:'',status:'completed',memo:'인프런 3월'},
     {id:'t11',date:`${y}-02-15`,type:'expense',name:'세무사 기장료',amount:110000,category:'세무/법무',project:'',status:'completed',memo:''},
@@ -2384,6 +2412,24 @@ function loadSample() {
   addIfNew(D.transactions, st);
   addIfNew(D.fixedCosts,   sf);
   addIfNew(D.invoices,     si);
+
+  // 샘플 자산 기록
+  const now2 = new Date();
+  const sa = [];
+  for (let i=5;i>=0;i--) {
+    let m=now2.getMonth()+1-i, yr=now2.getFullYear();
+    if(m<=0){m+=12;yr--;}
+    const ym=YMKEY(yr,m);
+    if (!D.assets.find(a=>a.yearMonth===ym)) {
+      sa.push({id:GID(),yearMonth:ym,accounts:[
+        {name:'주거래 통장',amount:1200000+i*150000+Math.round(Math.random()*100000)},
+        {name:'저축 통장',  amount:3000000+i*300000+Math.round(Math.random()*200000)},
+        {name:'세금 통장',  amount:470000+i*80000},
+      ],note:''});
+    }
+  }
+  if (!D.savingsGoal) D.savingsGoal = 30;
+  sa.forEach(a=>D.assets.push(a));
 
   saveD(); showToast('샘플 데이터가 추가됐습니다','ok'); goTo('dashboard');
 }
@@ -2734,117 +2780,267 @@ function fetchAISummary() {
 function calcForecast() {
   const now = new Date();
   const y = now.getFullYear(), cm = now.getMonth()+1;
-  const nm = cm === 12 ? 1 : cm+1, ny = cm === 12 ? y+1 : y;
+  const nm = cm===12?1:cm+1, ny = cm===12?y+1:y;
 
-  // Pending/issued invoices due this month
-  const dueThisMonth = D.invoices.filter(i => {
-    if (!['pending','issued'].includes(i.status)||!i.dueDate) return false;
-    const d = new Date(i.dueDate);
+  const incTxs = D.transactions.filter(t => t.type==='income');
+
+  // 이번 달 입금완료 수입
+  const thisMonthDone = incTxs.filter(t=>{
+    if (t.status!=='completed') return false;
+    const d = new Date(t.date);
     return d.getFullYear()===y && d.getMonth()+1===cm;
-  }).reduce((s,i)=>s+(i.amount||0),0);
+  }).reduce((s,t)=>s+(t.amount||0),0);
 
-  // Due next month
-  const dueNextMonth = D.invoices.filter(i => {
-    if (!['pending','issued'].includes(i.status)||!i.dueDate) return false;
-    const d = new Date(i.dueDate);
+  // 입금 대기 중 수입 (이번달 포함 미래)
+  const pendingIncome = incTxs.filter(t=>['pending','overdue'].includes(t.status))
+    .reduce((s,t)=>s+(t.amount||0),0);
+
+  // 최근 3개월 평균 (예측 기준)
+  const monthly3 = [];
+  for (let i=1; i<=3; i++) {
+    let pm = cm-i, py = y;
+    if (pm<=0){pm+=12;py--;}
+    const sum = incTxs.filter(t=>{
+      if (t.status!=='completed') return false;
+      const d=new Date(t.date);
+      return d.getFullYear()===py && d.getMonth()+1===pm;
+    }).reduce((s,t)=>s+(t.amount||0),0);
+    if (sum>0) monthly3.push(sum);
+  }
+  const avgMonthly = monthly3.length>0 ? Math.round(monthly3.reduce((s,v)=>s+v,0)/monthly3.length) : 0;
+
+  // 다음 달 예상 = 대기 중 수입 중 다음 달 날짜 기준
+  const nextMonthExpect = incTxs.filter(t=>{
+    if (!['pending'].includes(t.status)||!t.date) return false;
+    const d=new Date(t.date);
     return d.getFullYear()===ny && d.getMonth()+1===nm;
-  }).reduce((s,i)=>s+(i.amount||0),0);
+  }).reduce((s,t)=>s+(t.amount||0),0);
 
-  // Active project remaining (contract - already received)
-  const projRemaining = D.projects.filter(p=>p.status==='active').reduce((s,p)=>{
-    const rcv = D.transactions.filter(t=>t.type==='income'&&t.project===p.id).reduce((ss,t)=>ss+(t.amount||0),0);
-    return s + Math.max(0,(p.contractAmount||0)-rcv);
-  },0);
-
-  const totalPending = D.invoices.filter(i=>['pending','issued','overdue'].includes(i.status)).reduce((s,i)=>s+(i.amount||0),0);
-
-  return {dueThisMonth, dueNextMonth, projRemaining, totalPending, cm, nm};
+  return {thisMonthDone, pendingIncome, avgMonthly, nextMonthExpect, cm, nm};
 }
 
 /* ================================================
-   CLIENTS PAGE
+   CLIENTS PAGE (통합: 프로젝트 + 클라이언트)
    ================================================ */
 function getClientStats(name) {
-  const projs = D.projects.filter(p=>p.client===name);
-  const invs  = D.invoices.filter(i=>i.client===name);
-  const projIds = new Set(projs.map(p=>p.id));
-  const earned = D.transactions.filter(t=>t.type==='income'&&projIds.has(t.project)).reduce((s,t)=>s+(t.amount||0),0);
-  const unpaid = invs.filter(i=>['pending','issued','overdue'].includes(i.status)).reduce((s,i)=>s+(i.amount||0),0);
-  const overdue= invs.filter(i=>i.status==='overdue').reduce((s,i)=>s+(i.amount||0),0);
-  const lastDate = projs.map(p=>p.endDate||p.startDate).filter(Boolean).sort().reverse()[0] || null;
-  return {projs:projs.length, invs:invs.length, earned, unpaid, overdue, lastDate};
+  // clientName 기반 트랜잭션 집계
+  const txs = D.transactions.filter(t=>t.clientName===name);
+  const earned = txs.filter(t=>t.type==='income'&&t.status==='completed').reduce((s,t)=>s+(t.amount||0),0);
+  const pending = txs.filter(t=>t.type==='income'&&t.status==='pending').reduce((s,t)=>s+(t.amount||0),0);
+  const invs = D.invoices.filter(i=>i.client===name);
+  const overdue = invs.filter(i=>i.status==='overdue').reduce((s,i)=>s+(i.amount||0),0);
+  // 월별 수입 (최근 6개월)
+  const monthly = [];
+  const now = new Date();
+  for (let i=5;i>=0;i--) {
+    let m=now.getMonth()+1-i, y=now.getFullYear();
+    if(m<=0){m+=12;y--;}
+    const s=txs.filter(t=>{
+      const d=new Date(t.date);
+      return t.type==='income'&&t.status==='completed'&&d.getFullYear()===y&&d.getMonth()+1===m;
+    }).reduce((s,t)=>s+(t.amount||0),0);
+    monthly.push({m,y,sum:s});
+  }
+  const lastTx = txs.filter(t=>t.type==='income').sort((a,b)=>new Date(b.date)-new Date(a.date))[0];
+  return {earned, pending, overdue, monthly, lastDate:lastTx?.date||null, txCount:txs.length};
 }
 
 function renderClients() {
-  // Merge stored clients with those derived from projects/invoices
-  const nameSet = new Set();
-  D.projects.forEach(p=>{if(p.client) nameSet.add(p.client);});
-  D.invoices.forEach(i=>{if(i.client) nameSet.add(i.client);});
-  D.clients.forEach(c=>nameSet.add(c.name));
-
-  const allClients = Array.from(nameSet).map(name=>{
-    const stored = D.clients.find(c=>c.name===name)||{};
-    return {name, contact:stored.contact||'', email:stored.email||'', memo:stored.memo||'', id:stored.id||null, ...getClientStats(name)};
+  const nameSet = new Set(getAllClientNames());
+  const allClients = [...nameSet].map(name=>{
+    const stored = D.clients.find(cl=>cl.name===name)||{};
+    return {
+      name, id:stored.id||null,
+      contact:stored.contact||'', email:stored.email||'',
+      memo:stored.memo||'', contractType:stored.contractType||'project',
+      status:stored.status||'active', workCats:stored.workCats||[],
+      ...getClientStats(name),
+    };
   }).sort((a,b)=>b.earned-a.earned);
 
-  const totalRevenue = allClients.reduce((s,c)=>s+c.earned,0)||1;
+  const totalEarned = allClients.reduce((s,c)=>s+c.earned,0)||1;
+  const totalPending = allClients.reduce((s,c)=>s+c.pending,0);
+
+  const CONTRACT_LABELS = {monthly:'월정액',project:'프로젝트',onetime:'단발성'};
+  const STATUS_LABELS = {active:{l:'진행중',c:'bi'},paused:{l:'일시중지',c:'bw'},ended:{l:'종료',c:'bg'}};
+  const CONTRACT_COLORS = {monthly:'var(--p)',project:'var(--g)',onetime:'var(--w)'};
+
+  // 클라이언트 카드 생성
+  const cards = allClients.map((cl,ci)=>{
+    const st = STATUS_LABELS[cl.status]||STATUS_LABELS.active;
+    const contractColor = CONTRACT_COLORS[cl.contractType]||'var(--t2)';
+    const pct = Math.round(cl.earned/totalEarned*100);
+    const maxMonth = Math.max(...cl.monthly.map(m=>m.sum),1);
+    // 최근 수입 내역 3개
+    const recentTxs = D.transactions
+      .filter(t=>t.clientName===cl.name&&t.type==='income')
+      .sort((a,b)=>new Date(b.date)-new Date(a.date)).slice(0,3);
+
+    return `
+    <div class="card" style="margin-bottom:16px;">
+      <!-- 카드 헤더 -->
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:14px;">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <div style="width:40px;height:40px;border-radius:50%;background:${CHART_COLORS[ci%CHART_COLORS.length]}22;display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:700;color:${CHART_COLORS[ci%CHART_COLORS.length]};flex-shrink:0;">
+            ${ESC(cl.name.charAt(0))}
+          </div>
+          <div>
+            <div style="font-size:15px;font-weight:700;">${ESC(cl.name)}</div>
+            <div style="display:flex;align-items:center;gap:6px;margin-top:3px;">
+              <span style="font-size:11px;font-weight:600;color:${contractColor};background:${contractColor}18;padding:2px 7px;border-radius:100px;">${CONTRACT_LABELS[cl.contractType]||'프로젝트'}</span>
+              <span class="bdg ${st.c}">${st.l}</span>
+              ${cl.contact?`<span style="font-size:11px;color:var(--t2);">👤 ${ESC(cl.contact)}</span>`:''}
+            </div>
+          </div>
+        </div>
+        <div style="display:flex;gap:4px;">
+          <button class="ib" onclick="openTxModalForClient('${ESC(cl.name)}')" title="수입 기록" style="color:var(--g);">💰</button>
+          <button class="ib" onclick="openClientModal('${ESC(cl.name)}')" title="편집">${ICO.edit}</button>
+          ${cl.id?`<button class="ib ibd" onclick="deleteClient('${cl.id}')" title="삭제">${ICO.trash}</button>`:''}
+        </div>
+      </div>
+
+      <!-- 수입 지표 -->
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px;">
+        <div style="background:var(--gbg);border-radius:var(--r8);padding:10px;">
+          <div style="font-size:10px;color:var(--t2);margin-bottom:3px;">누적 수입</div>
+          <div style="font-size:16px;font-weight:700;color:var(--g);">${W(cl.earned)}</div>
+        </div>
+        <div style="background:var(--wbg);border-radius:var(--r8);padding:10px;">
+          <div style="font-size:10px;color:var(--t2);margin-bottom:3px;">입금 대기</div>
+          <div style="font-size:16px;font-weight:700;color:var(--w);">${W(cl.pending)}</div>
+        </div>
+        <div style="background:var(--p50);border-radius:var(--r8);padding:10px;">
+          <div style="font-size:10px;color:var(--t2);margin-bottom:3px;">전체 비중</div>
+          <div style="font-size:16px;font-weight:700;color:var(--p);">${pct}%</div>
+        </div>
+      </div>
+
+      <!-- 작업 카테고리 태그 -->
+      ${cl.workCats.length>0?`
+      <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:12px;">
+        ${cl.workCats.map(cat=>`<span style="font-size:11px;background:var(--bg);border:1px solid var(--bd);border-radius:100px;padding:2px 9px;color:var(--t2);">${ESC(cat)}</span>`).join('')}
+      </div>`:''}
+
+      <!-- 월별 미니 바 차트 -->
+      <div style="margin-bottom:12px;">
+        <div style="font-size:11px;color:var(--t2);margin-bottom:5px;">최근 6개월</div>
+        <div style="display:flex;align-items:flex-end;gap:3px;height:36px;">
+          ${cl.monthly.map(m=>`
+            <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;">
+              <div style="width:100%;background:${m.sum>0?CHART_COLORS[ci%CHART_COLORS.length]+'80':'var(--bd2)'};border-radius:2px 2px 0 0;height:${m.sum>0?Math.max(4,Math.round(m.sum/maxMonth*28)):2}px;" title="${m.m}월: ${W(m.sum)}"></div>
+              <div style="font-size:9px;color:var(--t3);">${m.m}월</div>
+            </div>`).join('')}
+        </div>
+      </div>
+
+      <!-- 최근 수입 내역 -->
+      ${recentTxs.length>0?`
+      <div style="border-top:1px solid var(--bd2);padding-top:10px;">
+        <div style="font-size:11px;color:var(--t2);margin-bottom:6px;">최근 수입</div>
+        ${recentTxs.map(t=>`
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;font-size:12px;">
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span style="color:var(--t3);">${FD(t.date)}</span>
+              <span>${ESC(t.name||t.category||'—')}</span>
+              <span class="bdg ${(TXSTAT[t.status]||TXSTAT.completed).c}" style="font-size:10px;">${(TXSTAT[t.status]||TXSTAT.completed).l}</span>
+            </div>
+            <span style="font-weight:600;color:var(--p);">${W(t.amount)}</span>
+          </div>`).join('')}
+      </div>`:''}
+    </div>`;
+  });
+
+  // 전체 요약 차트 영역
+  const chartSection = allClients.length >= 2 ? `
+    <div class="g2 mb20">
+      <div class="card">
+        <div class="ct ct-sm">클라이언트별 수입 비중</div>
+        <div style="height:200px;"><canvas id="chart-client-donut"></canvas></div>
+        <div id="client-donut-leg" style="font-size:11px;margin-top:8px;"></div>
+      </div>
+      <div class="card">
+        <div class="ct ct-sm">최근 6개월 클라이언트별 수입</div>
+        <div style="height:200px;"><canvas id="chart-client-bar"></canvas></div>
+      </div>
+    </div>` : '';
 
   const html = `
     <div class="ph">
-      <div class="ph-l"><h2>클라이언트 관리</h2><p>클라이언트별 수입·프로젝트 현황</p></div>
+      <div class="ph-l"><h2>클라이언트 & 프로젝트</h2><p>클라이언트별 수입·작업 현황</p></div>
       <button class="btn btn-p" onclick="openClientModal(null)">${ICO.users} 클라이언트 추가</button>
     </div>
     <div class="stat-grid mb20">
       <div class="sc"><div class="slbl">전체 클라이언트</div><div class="sval">${allClients.length}명</div></div>
       <div class="sc"><div class="slbl">누적 수입</div><div class="sval vb">${W(allClients.reduce((s,c)=>s+c.earned,0))}</div></div>
-      <div class="sc"><div class="slbl">미수금</div><div class="sval vw">${W(allClients.reduce((s,c)=>s+c.unpaid,0))}</div></div>
-      <div class="sc"><div class="slbl">연체</div><div class="sval vr">${W(allClients.reduce((s,c)=>s+c.overdue,0))}</div></div>
+      <div class="sc"><div class="slbl">입금 대기</div><div class="sval vw">${W(totalPending)}</div></div>
+      <div class="sc"><div class="slbl">진행 중</div><div class="sval vg">${allClients.filter(c=>c.status==='active').length}명</div></div>
     </div>
-    <div class="card">
-      <div class="ct ct-sm">클라이언트 목록</div>
-      ${allClients.length===0
-        ? `<div class="es"><p>클라이언트 데이터가 없습니다.</p><p class="es-hint">프로젝트나 인보이스에 클라이언트명을 입력하거나 직접 추가하세요.</p></div>`
-        : `<div class="tw"><table>
-            <thead><tr>
-              <th>클라이언트</th><th>연락처</th><th>프로젝트</th>
-              <th style="text-align:right;">총 수입</th><th style="text-align:right;">비중</th>
-              <th style="text-align:right;">미수금</th><th style="text-align:right;">연체</th>
-              <th>마지막 프로젝트</th><th></th>
-            </tr></thead>
-            <tbody>${allClients.map(c=>`
-              <tr>
-                <td>
-                  <div style="font-weight:600;">${ESC(c.name)}</div>
-                  ${c.memo?`<div style="font-size:11px;color:var(--t2);margin-top:2px;">${ESC(c.memo)}</div>`:''}
-                </td>
-                <td style="font-size:12px;color:var(--t2);">${ESC(c.contact||'—')}</td>
-                <td style="text-align:center;">${c.projs}건</td>
-                <td style="text-align:right;font-weight:600;color:var(--p);">${W(c.earned)}</td>
-                <td style="text-align:right;">
-                  <div style="display:flex;align-items:center;gap:5px;justify-content:flex-end;">
-                    <div class="pb" style="width:40px;"><div class="pf" style="width:${Math.round(c.earned/totalRevenue*100)}%;background:var(--p);"></div></div>
-                    <span style="font-size:11px;color:var(--t2);">${Math.round(c.earned/totalRevenue*100)}%</span>
-                  </div>
-                </td>
-                <td style="text-align:right;color:${c.unpaid>0?'var(--w)':'var(--t2)'};">${c.unpaid>0?W(c.unpaid):'—'}</td>
-                <td style="text-align:right;color:${c.overdue>0?'var(--r)':'var(--t2)'};">${c.overdue>0?W(c.overdue):'—'}</td>
-                <td style="font-size:12px;color:var(--t2);">${c.lastDate?FDF(c.lastDate):'—'}</td>
-                <td>
-                  <div style="display:flex;gap:2px;">
-                    <button class="ib" onclick="openClientModal('${ESC(c.name)}')" title="편집">${ICO.edit}</button>
-                    ${c.id?`<button class="ib ibd" onclick="deleteClient('${c.id}')" title="삭제">${ICO.trash}</button>`:''}
-                  </div>
-                </td>
-              </tr>`).join('')}
-            </tbody>
-          </table></div>`}
-    </div>`;
+    ${chartSection}
+    ${allClients.length===0
+      ? `<div class="card"><div class="es"><p>클라이언트가 없습니다.</p><p class="es-hint">수입 내역 추가 시 클라이언트를 연결하거나 직접 추가하세요.</p></div></div>`
+      : cards.join('')}
+  `;
 
   document.getElementById('pc').innerHTML = html;
+
+  // 차트 렌더
+  if (allClients.length >= 2) {
+    requestAnimationFrame(() => {
+      const donutData = {};
+      allClients.forEach(cl=>{ if(cl.earned>0) donutData[cl.name]=cl.earned; });
+      if (Object.keys(donutData).length>0) renderDonutChart('chart-client-donut','client-donut-leg',donutData);
+      renderClientBarChart('chart-client-bar', allClients.slice(0,5));
+    });
+  }
+}
+
+function renderClientBarChart(canvasId, clients) {
+  destroyChart('clbar');
+  const ctx = document.getElementById(canvasId)?.getContext('2d');
+  if (!ctx||!clients.length) return;
+  const now = new Date();
+  const labels = [];
+  for(let i=5;i>=0;i--){let m=now.getMonth()+1-i,y=now.getFullYear();if(m<=0){m+=12;y--;}labels.push(m+'월');}
+  CI.clbar = new Chart(ctx,{
+    type:'bar',
+    data:{
+      labels,
+      datasets: clients.map((cl,i)=>({
+        label: cl.name,
+        data: cl.monthly.map(m=>m.sum),
+        backgroundColor: CHART_COLORS[i%CHART_COLORS.length]+'99',
+        borderColor:     CHART_COLORS[i%CHART_COLORS.length],
+        borderWidth:1,borderRadius:3,
+      }))
+    },
+    options:{
+      responsive:true,maintainAspectRatio:false,
+      plugins:{legend:{position:'bottom',labels:{usePointStyle:true,font:{size:10}}}},
+      scales:{
+        x:{grid:{display:false},ticks:{font:{size:10},color:'#9CA3AF'}},
+        y:{beginAtZero:true,ticks:{callback:v=>fmtTick(v),font:{size:10},color:'#9CA3AF'},grid:{color:'rgba(0,0,0,0.04)'}},
+      }
+    }
+  });
+}
+
+function openTxModalForClient(clientName) {
+  openTxModal(null);
+  requestAnimationFrame(()=>{
+    const typeEl = document.getElementById('tx-type');
+    const clientEl = document.getElementById('tx-client');
+    const nameEl = document.getElementById('tx-name');
+    if (typeEl) { typeEl.value='income'; updateTxCats(); }
+    if (clientEl) clientEl.value = clientName;
+    if (nameEl && !nameEl.value) nameEl.value = clientName + ' 수입';
+  });
 }
 
 function openClientModal(name) {
   const c = name ? D.clients.find(x=>x.name===name) : null;
+  const CONTRACT_OPTS = [{v:'monthly',l:'월정액'},{v:'project',l:'프로젝트'},{v:'onetime',l:'단발성'}];
+  const STATUS_OPTS = [{v:'active',l:'진행중'},{v:'paused',l:'일시중지'},{v:'ended',l:'종료'}];
   openModal(`
     <div class="mo-h">
       <span class="mo-t">${c?'클라이언트 편집':'클라이언트 추가'}</span>
@@ -2855,6 +3051,24 @@ function openClientModal(name) {
       <div class="fr">
         <div class="fg"><label class="fl">담당자</label><input class="fc" id="cl-contact" placeholder="홍길동" value="${ESC(c?.contact||'')}"></div>
         <div class="fg"><label class="fl">이메일</label><input class="fc" id="cl-email" type="email" placeholder="email@company.com" value="${ESC(c?.email||'')}"></div>
+      </div>
+      <div class="fr">
+        <div class="fg">
+          <label class="fl">계약 유형</label>
+          <select class="fc" id="cl-contract">
+            ${CONTRACT_OPTS.map(o=>`<option value="${o.v}" ${(c?.contractType||'project')===o.v?'selected':''}>${o.l}</option>`).join('')}
+          </select>
+        </div>
+        <div class="fg">
+          <label class="fl">상태</label>
+          <select class="fc" id="cl-status">
+            ${STATUS_OPTS.map(o=>`<option value="${o.v}" ${(c?.status||'active')===o.v?'selected':''}>${o.l}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <div class="fg">
+        <label class="fl">작업 카테고리 태그 <span style="font-size:10px;color:var(--t3);">(쉼표로 구분)</span></label>
+        <input class="fc" id="cl-cats" placeholder="디자인, 개발, 컨설팅" value="${ESC((c?.workCats||[]).join(', '))}">
       </div>
       <div class="fg"><label class="fl">메모</label><textarea class="fc" id="cl-memo" placeholder="계약 조건, 성향, 주의사항 등">${ESC(c?.memo||'')}</textarea></div>
     </div>
@@ -2868,13 +3082,16 @@ function saveClient(id) {
   const name    = document.getElementById('cl-name')?.value.trim();
   const contact = document.getElementById('cl-contact')?.value.trim();
   const email   = document.getElementById('cl-email')?.value.trim();
+  const contractType = document.getElementById('cl-contract')?.value;
+  const status  = document.getElementById('cl-status')?.value;
+  const workCats = (document.getElementById('cl-cats')?.value||'').split(',').map(s=>s.trim()).filter(Boolean);
   const memo    = document.getElementById('cl-memo')?.value.trim();
   if (!name) { showToast('클라이언트명을 입력해주세요','err'); return; }
   if (id) {
-    const c = D.clients.find(x=>x.id===id);
-    if (c) Object.assign(c,{name,contact,email,memo});
+    const cl = D.clients.find(x=>x.id===id);
+    if (cl) Object.assign(cl,{name,contact,email,contractType,status,workCats,memo});
   } else {
-    D.clients.push({id:GID(),name,contact,email,memo});
+    D.clients.push({id:GID(),name,contact,email,contractType,status,workCats,memo});
   }
   saveD(); closeModal(); renderClients(); showToast(id?'수정됐습니다':'추가됐습니다');
 }
@@ -2990,6 +3207,345 @@ function printTaxReport(year) {
   <button class="print-btn" onclick="window.print()">🖨️ 인쇄 / PDF 저장</button>
   </body></html>`);
   w.document.close();
+}
+
+
+/* ================================================
+   ASSETS PAGE (자산 관리 / 머니 그래프)
+   ================================================ */
+function renderAssets() {
+  const now = new Date();
+  const currentYM = YMKEY(now.getFullYear(), now.getMonth()+1);
+  const savingsGoal = D.savingsGoal || 30;
+
+  // 월별 정렬
+  const sorted = [...D.assets].sort((a,b)=>a.yearMonth.localeCompare(b.yearMonth));
+
+  // 순자산 계산 (전체 계좌 합산)
+  const netWorths = sorted.map(a=>({
+    ym: a.yearMonth,
+    total: a.accounts.reduce((s,acc)=>s+(acc.amount||0),0),
+    accounts: a.accounts,
+    note: a.note||'',
+  }));
+
+  // 최신 자산 스냅샷
+  const latest = netWorths[netWorths.length-1];
+  const prev   = netWorths[netWorths.length-2];
+  const latestTotal = latest?.total||0;
+  const monthGrowth = prev ? latestTotal - prev.total : 0;
+
+  // 이번 달 수입 (완료 기준)
+  const mInc = D.transactions.filter(t=>{
+    if (t.type!=='income'||t.status!=='completed') return false;
+    const d=new Date(t.date);
+    return YMKEY(d.getFullYear(),d.getMonth()+1)===currentYM;
+  }).reduce((s,t)=>s+(t.amount||0),0);
+
+  const actualSavingsRate = mInc>0&&monthGrowth>0 ? Math.round(monthGrowth/mInc*100) : 0;
+
+  // 자산 분포 (최신 스냅샷 계좌별)
+  const assetDist = {};
+  (latest?.accounts||[]).forEach(acc=>{ assetDist[acc.name] = acc.amount||0; });
+
+  // AI 인사이트 (rule-based)
+  const insights = [];
+  if (netWorths.length >= 3) {
+    const growth3 = netWorths.slice(-3);
+    const isGrowing = growth3[2].total > growth3[0].total;
+    if (isGrowing) {
+      const growthAmt = growth3[2].total - growth3[0].total;
+      insights.push({c:'ics', text:`최근 3개월간 자산이 <strong>${W(growthAmt)}</strong> 증가했습니다. 꾸준한 자산 성장 중!`});
+    } else {
+      insights.push({c:'icw', text:`최근 3개월간 자산이 감소했습니다. 지출 패턴을 점검해 보세요.`});
+    }
+  }
+  if (actualSavingsRate > savingsGoal) {
+    insights.push({c:'ics', text:`이번 달 저축률 <strong>${actualSavingsRate}%</strong>로 목표(${savingsGoal}%) 달성! 훌륭해요 🎉`});
+  } else if (mInc>0) {
+    insights.push({c:'icw', text:`이번 달 저축률 <strong>${actualSavingsRate}%</strong>로 목표(${savingsGoal}%) 미달. ${W(Math.round(mInc*savingsGoal/100-monthGrowth))} 추가 저축이 필요합니다.`});
+  }
+  if (latestTotal > 0) {
+    const taxSaved = Object.values(D.taxReserved).reduce((s,v)=>s+v,0);
+    if (taxSaved===0) insights.push({c:'icw', text:`세금 적립 내역이 없습니다. 자산 중 <strong>${W(Math.round(latestTotal*0.05))}</strong> 이상을 세금용으로 분리 보관하세요.`});
+  }
+  if (!insights.length) insights.push({c:'ici', text:'자산 스냅샷을 더 추가하면 맞춤 인사이트가 제공됩니다.'});
+
+  const html = `
+    <div class="ph">
+      <div class="ph-l"><h2>자산 관리</h2><p>나의 머니 그래프 — 수동 입력 기반</p></div>
+      <button class="btn btn-p" onclick="openAssetModal(null)">＋ 이번 달 기록</button>
+    </div>
+
+    <!-- 핵심 지표 카드 -->
+    <div class="stat-grid mb20">
+      <div class="sc">
+        <div class="slbl">현재 순자산</div>
+        <div class="sval vb">${W(latestTotal)}</div>
+        <div class="ssub">${latest?.ym||'—'} 기준</div>
+      </div>
+      <div class="sc">
+        <div class="slbl">이번 달 자산 증가</div>
+        <div class="sval" style="color:${monthGrowth>=0?'var(--g)':'var(--r)'};">${monthGrowth>=0?'+':''}${W(monthGrowth)}</div>
+        <div class="ssub">전월 대비</div>
+      </div>
+      <div class="sc">
+        <div class="slbl">저축률 (이번 달)</div>
+        <div class="sval" style="color:${actualSavingsRate>=savingsGoal?'var(--g)':'var(--w)'};">${mInc>0?actualSavingsRate+'%':'—'}</div>
+        <div class="ssub">목표 ${savingsGoal}% <span style="cursor:pointer;color:var(--p);" onclick="openSavingsGoalModal()">변경</span></div>
+      </div>
+      <div class="sc">
+        <div class="slbl">기록 개월 수</div>
+        <div class="sval">${sorted.length}개월</div>
+        <div class="ssub" style="cursor:pointer;color:var(--p);" onclick="openAssetModal(null)">이번 달 기록 추가 →</div>
+      </div>
+    </div>
+
+    ${netWorths.length < 2 ? `
+    <div class="card mb20" style="text-align:center;padding:40px;">
+      <div style="font-size:36px;margin-bottom:12px;">📊</div>
+      <div style="font-size:15px;font-weight:600;margin-bottom:8px;">자산을 기록해보세요</div>
+      <p style="font-size:13px;color:var(--t2);margin-bottom:16px;line-height:1.7;">매달 통장 잔액을 기록하면<br>자산 성장 그래프를 볼 수 있어요.</p>
+      <button class="btn btn-p" onclick="openAssetModal(null)">＋ 첫 번째 기록 추가</button>
+    </div>` : `
+    <!-- 그래프 영역 -->
+    <div class="g2 mb20">
+      <div class="card">
+        <div class="ct ct-sm">📈 자산 성장 곡선</div>
+        <div style="height:220px;"><canvas id="chart-asset-line"></canvas></div>
+      </div>
+      <div class="card">
+        <div class="ct ct-sm">🥧 자산 분포</div>
+        ${Object.keys(assetDist).length>0
+          ? `<div style="height:160px;margin-bottom:8px;"><canvas id="chart-asset-donut"></canvas></div><div id="asset-donut-leg" style="font-size:11px;"></div>`
+          : `<div class="es"><p>계좌 정보가 없습니다.</p></div>`}
+      </div>
+    </div>
+    <div class="card mb20">
+      <div class="ct ct-sm">📊 저축 vs 수입</div>
+      <div style="height:180px;"><canvas id="chart-savings-bar"></canvas></div>
+    </div>`}
+
+    <!-- AI 인사이트 -->
+    <div class="g21 mb20">
+      <div class="card">
+        <div class="ct ct-sm">✨ AI 인사이트</div>
+        ${insights.map(i=>`<div class="ic ${i.c}" style="margin-bottom:8px;"><div class="ic-b">${i.text}</div></div>`).join('')}
+      </div>
+      <div class="card">
+        <div class="ct ct-sm">목표 저축률</div>
+        <div style="font-size:40px;font-weight:800;color:var(--p);text-align:center;padding:16px 0;">${savingsGoal}%</div>
+        <div class="pb" style="height:10px;margin-bottom:8px;border-radius:5px;">
+          <div class="pf" style="width:${Math.min(100,actualSavingsRate)}%;background:${actualSavingsRate>=savingsGoal?'var(--g)':'var(--w)'};border-radius:5px;height:10px;"></div>
+        </div>
+        <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--t2);margin-bottom:14px;">
+          <span>달성 ${actualSavingsRate}%</span><span>목표 ${savingsGoal}%</span>
+        </div>
+        <button class="btn btn-s" style="width:100%;" onclick="openSavingsGoalModal()">목표 저축률 변경</button>
+      </div>
+    </div>
+
+    <!-- 기록 목록 -->
+    <div class="card">
+      <div class="ct ct-sm">월별 자산 기록</div>
+      ${sorted.length===0
+        ? `<div class="es"><p>기록이 없습니다. 이번 달 자산을 추가해보세요!</p></div>`
+        : `<div class="tw"><table>
+            <thead><tr><th>년월</th><th>계좌 내역</th><th style="text-align:right;">총 자산</th><th>메모</th><th></th></tr></thead>
+            <tbody>${[...sorted].reverse().map(a=>{
+              const total = a.accounts.reduce((s,acc)=>s+(acc.amount||0),0);
+              return `<tr>
+                <td style="font-weight:600;white-space:nowrap;">${a.yearMonth}</td>
+                <td style="font-size:12px;color:var(--t2);">${a.accounts.map(acc=>`${ESC(acc.name)} ${W(acc.amount)}`).join(' · ')}</td>
+                <td style="text-align:right;font-weight:700;color:var(--p);">${W(total)}</td>
+                <td style="font-size:12px;color:var(--t2);">${ESC(a.note||'—')}</td>
+                <td>
+                  <div style="display:flex;gap:2px;">
+                    <button class="ib" onclick="openAssetModal('${a.id}')" title="수정">${ICO.edit}</button>
+                    <button class="ib ibd" onclick="deleteAsset('${a.id}')" title="삭제">${ICO.trash}</button>
+                  </div>
+                </td>
+              </tr>`;
+            }).join('')}</tbody>
+          </table></div>`}
+    </div>
+  `;
+
+  document.getElementById('pc').innerHTML = html;
+
+  if (netWorths.length >= 2) {
+    requestAnimationFrame(()=>{
+      renderAssetLineChart('chart-asset-line', netWorths);
+      if (Object.keys(assetDist).length>0) renderDonutChart('chart-asset-donut','asset-donut-leg',assetDist);
+      renderSavingsBarChart('chart-savings-bar', netWorths);
+    });
+  }
+}
+
+function renderAssetLineChart(canvasId, netWorths) {
+  destroyChart('assetline');
+  const ctx = document.getElementById(canvasId)?.getContext('2d');
+  if (!ctx) return;
+  CI.assetline = new Chart(ctx,{
+    type:'line',
+    data:{
+      labels: netWorths.map(n=>n.ym),
+      datasets:[{
+        label:'순자산',
+        data: netWorths.map(n=>n.total),
+        borderColor:'#2563EB', backgroundColor:'rgba(37,99,235,0.08)',
+        fill:true, tension:0.35, borderWidth:2.5, pointRadius:4, pointBackgroundColor:'#2563EB',
+      }]
+    },
+    options:{
+      responsive:true,maintainAspectRatio:false,
+      plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>`순자산: ${W(c.raw)}`}}},
+      scales:{
+        y:{beginAtZero:false,ticks:{callback:v=>fmtTick(v),font:{size:10},color:'#9CA3AF'},grid:{color:'rgba(0,0,0,0.04)'}},
+        x:{ticks:{font:{size:10},color:'#9CA3AF'},grid:{display:false}},
+      }
+    }
+  });
+}
+
+function renderSavingsBarChart(canvasId, netWorths) {
+  destroyChart('savbar');
+  const ctx = document.getElementById(canvasId)?.getContext('2d');
+  if (!ctx||netWorths.length<2) return;
+  const savings = netWorths.slice(1).map((n,i)=>Math.max(0,n.total-netWorths[i].total));
+  // 대응하는 수입
+  const incomes = netWorths.slice(1).map(n=>{
+    const [y,m] = n.ym.split('-').map(Number);
+    return D.transactions.filter(t=>{
+      if(t.type!=='income'||t.status!=='completed') return false;
+      const d=new Date(t.date);
+      return d.getFullYear()===y && d.getMonth()+1===m;
+    }).reduce((s,t)=>s+(t.amount||0),0);
+  });
+  CI.savbar = new Chart(ctx,{
+    type:'bar',
+    data:{
+      labels: netWorths.slice(1).map(n=>n.ym),
+      datasets:[
+        {label:'수입',   data:incomes, backgroundColor:'rgba(37,99,235,0.3)', borderColor:'#2563EB',borderWidth:1,borderRadius:4},
+        {label:'자산 증가', data:savings, backgroundColor:'rgba(22,163,74,0.5)', borderColor:'#16A34A',borderWidth:1,borderRadius:4},
+      ]
+    },
+    options:{
+      responsive:true,maintainAspectRatio:false,
+      plugins:{legend:{position:'bottom',labels:{usePointStyle:true,font:{size:11}}},tooltip:{callbacks:{label:c=>`${c.dataset.label}: ${W(c.raw)}`}}},
+      scales:{
+        y:{beginAtZero:true,ticks:{callback:v=>fmtTick(v),font:{size:10},color:'#9CA3AF'},grid:{color:'rgba(0,0,0,0.04)'}},
+        x:{ticks:{font:{size:10},color:'#9CA3AF'},grid:{display:false}},
+      }
+    }
+  });
+}
+
+function openAssetModal(id) {
+  const a = id ? D.assets.find(x=>x.id===id) : null;
+  const defaultAccounts = a?.accounts || [{name:'주거래 통장',amount:0},{name:'저축 통장',amount:0},{name:'세금 통장',amount:0}];
+  openModal(`
+    <div class="mo-h">
+      <span class="mo-t">${a?'자산 기록 수정':'자산 기록 추가'}</span>
+      <button class="mo-x" onclick="closeModal()">×</button>
+    </div>
+    <div class="mo-b">
+      <div class="fg">
+        <label class="fl">년월</label>
+        <input class="fc" id="as-ym" type="month" value="${a?.yearMonth||YMKEY(new Date().getFullYear(),new Date().getMonth()+1)}">
+      </div>
+      <div class="fg">
+        <label class="fl">계좌별 잔액</label>
+        <div id="as-accounts">
+          ${defaultAccounts.map((acc,i)=>`
+            <div style="display:flex;gap:6px;margin-bottom:8px;" id="as-acc-row-${i}">
+              <input class="fc" style="flex:1;" placeholder="계좌명" value="${ESC(acc.name)}" id="as-acc-name-${i}">
+              <div style="flex:1;">${miHtml('as-acc-amt-'+i, acc.amount||0, '0')}</div>
+              <button class="ib ibd" onclick="removeAccRow(${i})" type="button">×</button>
+            </div>`).join('')}
+        </div>
+        <button class="btn btn-s btn-sm" type="button" onclick="addAccRow()" style="margin-top:4px;">＋ 계좌 추가</button>
+        <div style="font-size:10px;color:var(--t3);margin-top:4px;">총 자산: <span id="as-total-preview" style="font-weight:600;color:var(--p);">${W(defaultAccounts.reduce((s,a)=>s+(a.amount||0),0))}</span></div>
+      </div>
+      <div class="fg"><label class="fl">메모</label><input class="fc" id="as-note" placeholder="이번 달 특이사항" value="${ESC(a?.note||'')}"></div>
+    </div>
+    <div class="mo-f">
+      <button class="btn btn-s" onclick="closeModal()">취소</button>
+      <button class="btn btn-p" onclick="saveAsset('${id||''}')">저장</button>
+    </div>`);
+
+  window._asAccCount = defaultAccounts.length;
+}
+
+let _asAccCount = 0;
+function addAccRow() {
+  const i = ++window._asAccCount;
+  const wrap = document.getElementById('as-accounts');
+  if (!wrap) return;
+  const row = document.createElement('div');
+  row.id = 'as-acc-row-'+i;
+  row.style.cssText = 'display:flex;gap:6px;margin-bottom:8px;';
+  row.innerHTML = `<input class="fc" style="flex:1;" placeholder="계좌명" id="as-acc-name-${i}">
+    <div style="flex:1;">${miHtml('as-acc-amt-'+i,0,'0')}</div>
+    <button class="ib ibd" onclick="removeAccRow(${i})" type="button">×</button>`;
+  wrap.appendChild(row);
+}
+function removeAccRow(i) {
+  document.getElementById('as-acc-row-'+i)?.remove();
+}
+
+function saveAsset(id) {
+  const ym = document.getElementById('as-ym')?.value;
+  const note = document.getElementById('as-note')?.value.trim();
+  if (!ym) { showToast('년월을 선택해주세요','err'); return; }
+  // 계좌 수집
+  const accounts = [];
+  const wrap = document.getElementById('as-accounts');
+  if (wrap) {
+    [...wrap.querySelectorAll('[id^="as-acc-row-"]')].forEach(row=>{
+      const i = row.id.replace('as-acc-row-','');
+      const name = document.getElementById('as-acc-name-'+i)?.value.trim();
+      const amount = parseMoney(document.getElementById('as-acc-amt-'+i)?.value);
+      if (name||amount>0) accounts.push({name:name||'계좌',amount});
+    });
+  }
+  if (!accounts.length) { showToast('계좌를 하나 이상 입력해주세요','err'); return; }
+  if (id) {
+    const a = D.assets.find(x=>x.id===id);
+    if (a) Object.assign(a,{yearMonth:ym,accounts,note});
+  } else {
+    D.assets.push({id:GID(),yearMonth:ym,accounts,note});
+  }
+  saveD(); closeModal(); renderAssets(); showToast(id?'수정됐습니다':'기록됐습니다 ✓');
+}
+
+function deleteAsset(id) {
+  if (!confirm('이 기록을 삭제하시겠습니까?')) return;
+  D.assets = D.assets.filter(a=>a.id!==id);
+  saveD(); renderAssets(); showToast('삭제됐습니다');
+}
+
+function openSavingsGoalModal() {
+  openModal(`
+    <div class="mo-h"><span class="mo-t">목표 저축률 설정</span><button class="mo-x" onclick="closeModal()">×</button></div>
+    <div class="mo-b">
+      <div class="fg">
+        <label class="fl">목표 저축률 (%)</label>
+        <input class="fc" id="sg-rate" type="number" min="1" max="100" value="${D.savingsGoal||30}">
+        <div style="font-size:11px;color:var(--t2);margin-top:5px;">수입 대비 자산이 얼마나 증가해야 하는지 설정합니다. (일반적으로 20~30%)</div>
+      </div>
+    </div>
+    <div class="mo-f">
+      <button class="btn btn-s" onclick="closeModal()">취소</button>
+      <button class="btn btn-p" onclick="saveSavingsGoal()">저장</button>
+    </div>`);
+}
+
+function saveSavingsGoal() {
+  const r = parseFloat(document.getElementById('sg-rate')?.value)||30;
+  D.savingsGoal = Math.max(1,Math.min(100,r));
+  saveD(); closeModal(); renderAssets(); showToast('목표 저축률이 변경됐습니다');
 }
 
 /* ================================================
