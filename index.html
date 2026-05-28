@@ -423,11 +423,11 @@ input:checked+.tsl:before{transform:translateX(15px)}
   <aside id="sidebar">
     <div class="sb-logo">
       <div class="sb-logo-icon">
-        <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M8 10l1.5 4L12 10l2.5 4L16 10"/><line x1="7.5" y1="13" x2="16.5" y2="13"/><line x1="7.5" y1="11" x2="16.5" y2="11"/></svg>
       </div>
       <div>
-        <h1>FreelanceBook</h1>
-        <span>프리랜서 재무관리</span>
+        <h1 id="app-name-title">FreelanceBook</h1>
+        <span id="app-name-sub">프리랜서 재무관리</span>
       </div>
     </div>
     <nav class="sb-nav" id="sbnav"></nav>
@@ -667,7 +667,7 @@ const CHART_COLORS = ['#2563EB','#16A34A','#D97706','#7C3AED','#DC2626','#0891B2
 const SK = 'fb_v1';
 
 const DEFAULT_DATA = {
-  profile: {name:'프리랜서님', taxRate:20, receiptFolderUrl:'', apiKey:''},
+  profile: {name:'프리랜서님', taxRate:20, receiptFolderUrl:'', apiKey:'', appName:'MoneyLog', appSub:'프리랜서 재무관리'},
   transactions: [],
   fixedCosts: [],
   projects: [],
@@ -676,6 +676,7 @@ const DEFAULT_DATA = {
   clients: [],
   assets: [],
   savingsGoal: 30,
+  assetGoal: {target: 0, label: '목표 자산'},
   customCats: {expense:[], income:[], fixed:[]},
 };
 
@@ -687,7 +688,7 @@ function loadD() {
     if (raw) {
       const parsed = JSON.parse(raw);
       D = {
-        profile: {...DEFAULT_DATA.profile, ...parsed.profile},
+        profile: {...DEFAULT_DATA.profile, ...parsed.profile, appName: parsed.profile?.appName || DEFAULT_DATA.profile.appName, appSub: parsed.profile?.appSub || DEFAULT_DATA.profile.appSub},
         transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
         fixedCosts:   Array.isArray(parsed.fixedCosts)   ? parsed.fixedCosts   : [],
         projects:     Array.isArray(parsed.projects)     ? parsed.projects     : [],
@@ -696,6 +697,7 @@ function loadD() {
         clients:      Array.isArray(parsed.clients) ? parsed.clients : [],
         assets:       Array.isArray(parsed.assets)  ? parsed.assets  : [],
         savingsGoal:  typeof parsed.savingsGoal === 'number' ? parsed.savingsGoal : 30,
+        assetGoal:    parsed.assetGoal && typeof parsed.assetGoal === 'object' ? parsed.assetGoal : {target:0, label:'목표 자산'},
         customCats:   parsed.customCats && typeof parsed.customCats==='object' ? {
           expense: Array.isArray(parsed.customCats.expense) ? parsed.customCats.expense : [],
           income:  Array.isArray(parsed.customCats.income)  ? parsed.customCats.income  : [],
@@ -868,8 +870,45 @@ function renderDashboard() {
   const fixedTotal = activeFixedTotal();
   const taxRate = D.profile.taxRate || 20;
   const taxRec  = mNet > 0 ? Math.round(mNet * (taxRate/100)) : 0;
-  const taxRes  = D.taxReserved[YMKEY(SEL_YEAR, cm)] || 0;
+  const taxRes  = getTaxReserved(YMKEY(SEL_YEAR, cm)).amount;
   const forecast = calcForecast();
+
+  // ── 자산 현황 (대시보드용 미니 버전) ──────────────────
+  const assetSorted = [...D.assets].sort((a,b)=>a.yearMonth.localeCompare(b.yearMonth));
+  const assetLatest = assetSorted[assetSorted.length-1];
+  const assetPrev   = assetSorted[assetSorted.length-2];
+  const assetTotal  = assetLatest ? assetLatest.accounts.reduce((s,a)=>s+(a.amount||0),0) : 0;
+  const assetGrowth = (assetLatest&&assetPrev) ? assetTotal - assetPrev.accounts.reduce((s,a)=>s+(a.amount||0),0) : null;
+  const savingsGoalD = D.savingsGoal||30;
+
+  const dashAssetSection = assetSorted.length === 0
+    ? `<div class="es" style="padding:24px 16px;">
+        <div style="font-size:28px;margin-bottom:8px;">📊</div>
+        <p style="font-size:13px;">자산 기록이 없어요.</p>
+        <p class="es-hint">자산 관리 페이지에서 이번 달 잔액을 입력해보세요.</p>
+        <button class="btn btn-s btn-sm" style="margin-top:10px;" onclick="goTo('assets')">자산 입력하러 가기</button>
+      </div>`
+    : `<div style="height:120px;margin-bottom:14px;"><canvas id="chart-dash-asset"></canvas></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
+        <div style="background:var(--p50);border-radius:var(--r8);padding:11px;">
+          <div style="font-size:10px;color:var(--t2);margin-bottom:3px;">순자산 (${assetLatest.yearMonth})</div>
+          <div style="font-size:17px;font-weight:700;color:var(--p);">${W(assetTotal)}</div>
+        </div>
+        <div style="background:${assetGrowth>=0?'var(--gbg)':'var(--rbg)'};border-radius:var(--r8);padding:11px;">
+          <div style="font-size:10px;color:var(--t2);margin-bottom:3px;">전월 대비</div>
+          <div style="font-size:17px;font-weight:700;color:${assetGrowth>=0?'var(--g)':'var(--r)'};">${assetGrowth!==null?(assetGrowth>=0?'+':'')+W(assetGrowth):'—'}</div>
+        </div>
+      </div>
+      <div>
+        <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--t2);margin-bottom:5px;">
+          <span>목표 저축률 ${savingsGoalD}%</span>
+          <span onclick="goTo('assets')" style="color:var(--p);cursor:pointer;">상세 보기 →</span>
+        </div>
+        <div class="pb" style="height:6px;border-radius:3px;">
+          <div class="pf" style="width:${Math.min(100,mNet>0&&assetGrowth>0?Math.round(assetGrowth/mNet*100):0)}%;background:var(--g);border-radius:3px;"></div>
+        </div>
+      </div>`;
+
 
   const recent = [...ytxs].sort((a,b) => new Date(b.date)-new Date(a.date)).slice(0,6);
 
@@ -886,7 +925,6 @@ function renderDashboard() {
   })).filter(p=>p.earned>0).sort((a,b)=>b.earned-a.earned).slice(0,7);
   const totalPrjEarned = prjList.reduce((s,p)=>s+p.earned, 0) || 1;
 
-  const activePrj = D.projects.filter(p => ['active','pending'].includes(p.status)).slice(0,4);
 
   const overdueInvs = D.invoices.filter(i => i.status==='overdue').slice(0,3);
   const urgentInvs  = D.invoices.filter(i => {
@@ -975,7 +1013,7 @@ function renderDashboard() {
     if(earned>0) prjDonutData[name]=earned;
   });
   const prjChartSection = Object.keys(prjDonutData).length === 0
-    ? `<div class="es"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg><p>프로젝트 수입 데이터가 없습니다.</p><p class="es-hint">수입 내역에서 프로젝트를 연결해 주세요.</p></div>`
+    ? `<div class="es"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg><p>클라이언트 수입 데이터가 없습니다.</p><p class="es-hint">수입 내역에서 클라이언트를 연결해 주세요.</p></div>`
     : `<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:center;">
          <div style="height:160px;"><canvas id="chart-prj-donut"></canvas></div>
          <div id="prj-donut-leg" style="font-size:12px;"></div>
@@ -1058,8 +1096,11 @@ function renderDashboard() {
     </div>
     <div class="g32 mb20">
       <div class="card">
-        <div class="ct ct-sm"><span>프로젝트별 수입 현황</span><a onclick="goTo('projects')" style="font-size:12px;color:var(--p);cursor:pointer;font-weight:500;">전체 보기</a></div>
-        ${prjChartSection}
+        <div class="ct ct-sm">
+          <span>자산 현황</span>
+          <a onclick="goTo('assets')" style="font-size:12px;color:var(--p);cursor:pointer;font-weight:500;">전체 보기</a>
+        </div>
+        ${dashAssetSection}
       </div>
       <div style="display:flex;flex-direction:column;gap:12px;">
         <!-- 이번달 핵심 지표 2개 -->
@@ -1090,7 +1131,7 @@ function renderDashboard() {
         <div class="card" style="flex:1;cursor:pointer;" onclick="goTo('tax')">
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
             <span style="font-size:11px;color:var(--t2);font-weight:500;text-transform:uppercase;letter-spacing:.05em;">이번 달 세금 적립</span>
-            <span class="bdg ${taxRes>=taxRec&&taxRec>0?'bs':taxRec===0?'bg':'bd2'}" style="font-size:10px;">${taxRes>=taxRec&&taxRec>0?'✓ 충족':taxRec===0?'데이터 없음':'부족'}</span>
+            <span class="bdg ${taxRes>=taxRec&&taxRec>0?'bs':taxRec===0?'bg':'bw'}" style="font-size:10px;">${taxRes>=taxRec&&taxRec>0?'✓ 충족':taxRec===0?'데이터 없음':'부족'}</span>
           </div>
           <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:8px;">
             <div>
@@ -1128,8 +1169,40 @@ function renderDashboard() {
   requestAnimationFrame(() => {
     renderTrendChart('chart-trend', md);
     if (Object.keys(eCatMap).length > 0) renderDonutChart('chart-donut', 'donut-leg', eCatMap);
-
     if (Object.keys(prjDonutData).length > 0) renderDonutChart('chart-prj-donut', 'prj-donut-leg', prjDonutData);
+    // 대시보드 자산 미니차트
+    if (assetSorted.length >= 2) {
+      destroyChart('dashasset');
+      const ctx = document.getElementById('chart-dash-asset')?.getContext('2d');
+      if (ctx) {
+        const gradient = ctx.createLinearGradient(0, 0, 0, 120);
+        gradient.addColorStop(0, 'rgba(37,99,235,0.18)');
+        gradient.addColorStop(1, 'rgba(37,99,235,0)');
+        CI.dashasset = new Chart(ctx, {
+          type:'line',
+          data:{
+            labels: assetSorted.map(a=>a.yearMonth.slice(5)+'월'),
+            datasets:[{
+              data: assetSorted.map(a=>a.accounts.reduce((s,acc)=>s+(acc.amount||0),0)),
+              borderColor:'#2563EB', backgroundColor: gradient,
+              fill:true, tension:0.4, borderWidth:2.5,
+              pointRadius:3, pointBackgroundColor:'#2563EB', pointBorderColor:'#fff', pointBorderWidth:1.5,
+            }]
+          },
+          options:{
+            responsive:true, maintainAspectRatio:false,
+            plugins:{legend:{display:false}, tooltip:{callbacks:{label:c=>`순자산: ${W(c.raw)}`}}},
+            scales:{
+              y:{
+                display:true, grid:{color:'rgba(0,0,0,0.04)'},
+                ticks:{callback:v=>fmtTick(v), font:{size:9}, color:'#9CA3AF', maxTicksLimit:3}
+              },
+              x:{ticks:{font:{size:9},color:'#9CA3AF'}, grid:{display:false}}
+            }
+          }
+        });
+      }
+    }
     // AI 요약 비동기 로딩
     fetchAISummary();
   });
@@ -1208,7 +1281,6 @@ function renderTransactions() {
               <th style="text-align:right;">금액</th><th>상태</th><th>메모</th><th></th>
             </tr></thead>
             <tbody>${txs.map(t => {
-              const proj = D.projects.find(p => p.id === t.project);
               const st = TXSTAT[t.status] || TXSTAT.completed;
               const isPersonal = t.type==='expense' && t.personal;
               const expColor = isPersonal ? 'var(--w)' : 'var(--r)';
@@ -1594,10 +1666,12 @@ function renderTax() {
     const net = m.income - m.expense;
     const rec = net > 0 ? Math.round(net*(taxRate/100)) : 0;
     const key = YMKEY(SEL_YEAR, m.m);
-    const res = D.taxReserved[key] || 0;
+    const taxData = getTaxReserved(key);
+    const res = taxData.amount;
+    const source = taxData.source;
     totalRec += rec; totalRes += res;
-    return {m:m.m, income:m.income, net, rec, res, diff:res-rec};
-  }).filter(r => r.income > 0 || r.rec > 0);
+    return {m:m.m, income:m.income, net, rec, res, diff:res-rec, source, key};
+  }).filter(r => r.income > 0 || r.rec > 0 || r.res > 0);
 
   const html = `
     <div class="ph">
@@ -1638,16 +1712,48 @@ function renderTax() {
                   <td style="font-weight:600;">${r.m}월</td>
                   <td>${W(r.net)}</td>
                   <td style="color:var(--pu);">${W(r.rec)}</td>
-                  <td>${W(r.res)}</td>
+                  <td>
+                    ${W(r.res)}
+                    ${r.source==='asset'?`<span style="font-size:10px;color:var(--p);margin-left:4px;">🔗 자산</span>`:''}
+                    ${r.source==='manual'?`<span style="font-size:10px;color:var(--t3);margin-left:4px;">수동</span>`:''}
+                  </td>
                   <td style="color:${r.diff>=0?'var(--g)':'var(--r)'};">${r.diff>=0?'+':''}${W(Math.abs(r.diff))}</td>
-                  <td><button class="btn btn-s btn-sm" onclick="openTaxResModal(${r.m})">기록</button></td>
+                  <td><button class="btn btn-s btn-sm" onclick="openTaxResModal(${r.m})">수동 기록</button></td>
                 </tr>`).join('')}
               </tbody></table></div>`}
       </div>
       <div class="card">
         <div class="ct ct-sm">적립 현황 차트</div>
-        <div style="height:240px;"><canvas id="chart-tax-bar"></canvas></div>
+        ${rows.length === 0
+          ? `<div style="height:240px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;background:var(--bg);border-radius:var(--r8);">
+              <div style="font-size:28px;">📊</div>
+              <p style="font-size:12px;color:var(--t2);text-align:center;">수입 내역을 추가하면<br>차트가 나타납니다.</p>
+            </div>`
+          : `<div style="height:240px;"><canvas id="chart-tax-bar"></canvas></div>`}
       </div>
+    </div>
+    <div class="card mb14" style="background:var(--p50);border-color:var(--p100);">
+      <div style="font-size:13px;color:var(--p);font-weight:600;margin-bottom:6px;">🔗 자산 관리 자동 연동</div>
+      <p style="font-size:12px;color:var(--t2);line-height:1.7;">
+        자산 기록 시 계좌명에 <strong>"세금"</strong>이 포함되면 해당 금액이 세금 적립액으로 자동 반영됩니다.
+        (예: 세금 통장, 세금 적립) 수동으로 직접 입력도 가능해요.
+      </p>
+      <!-- 자산 연동 진단 (컴팩트) -->
+      ${(() => {
+        const yearAssets = D.assets.filter(a=>a.yearMonth.startsWith(String(SEL_YEAR)));
+        const linked = yearAssets.filter(a=>(a.accounts||[]).some(acc=>acc.name&&acc.name.includes('세금')));
+        const totalTax = linked.reduce((s,a)=>{
+          return s + (a.accounts||[]).filter(acc=>acc.name&&acc.name.includes('세금')).reduce((ss,acc)=>ss+(acc.amount||0),0);
+        }, 0);
+        if (D.assets.length === 0)
+          return `<div style="margin-top:8px;font-size:12px;color:var(--r);">❌ 자산 기록 없음 — 자산 관리에서 먼저 추가하세요.</div>`;
+        if (yearAssets.length === 0)
+          return `<div style="margin-top:8px;font-size:12px;color:var(--w);">⚠️ ${SEL_YEAR}년 자산 기록 없음</div>`;
+        if (linked.length === 0)
+          return `<div style="margin-top:8px;font-size:12px;color:var(--w);">⚠️ ${SEL_YEAR}년 자산 중 "세금" 계좌 없음 — 계좌명에 "세금" 포함 시 자동 연동</div>`;
+        return `<div style="margin-top:8px;font-size:12px;color:var(--g);">✅ ${linked.length}개월 연동됨 · 총 세금 적립 <strong>${W(totalTax)}</strong></div>`;
+      })()}
+      <button class="btn btn-s btn-sm" style="margin-top:8px;" onclick="goTo('assets')">자산 관리 바로가기 →</button>
     </div>
     <div class="g2 mb20">
       <div class="card" style="background:var(--pubg);border-color:#DDD6FE;">
@@ -1684,6 +1790,10 @@ function renderSettings() {
     <div class="g2 mb20">
       <div class="card">
         <div class="ct ct-sm">프로필 설정</div>
+        <div class="fg"><label class="fl">앱 이름</label>
+          <input class="fc" id="s-appname" value="${ESC(D.profile.appName||'MoneyLog')}" placeholder="MoneyLog">
+          <div style="font-size:11px;color:var(--t3);margin-top:3px;">사이드바에 표시되는 앱 이름을 변경합니다.</div>
+        </div>
         <div class="fg"><label class="fl">이름 / 호칭</label><input class="fc" id="s-name" value="${ESC(D.profile.name||'')}" placeholder="프리랜서님"></div>
         <div class="fg"><label class="fl">세금 적립률 (%)</label><input class="fc" id="s-tax" type="number" min="0" max="100" value="${D.profile.taxRate||20}"></div>
         <div class="fg">
@@ -2158,7 +2268,7 @@ function deleteInv(id) {
 function printInvoice(id) {
   const i = D.invoices.find(x => x.id === id);
   if (!i) return;
-  const proj = D.projects.find(p => p.id === i.project);
+  const proj = D.projects.find(p => p.id === i.project); // backward compat
   const w = window.open('','_blank','width=820,height=650');
   if (!w) { showToast('팝업이 차단됐습니다. 팝업 허용 후 다시 시도하세요','err'); return; }
   w.document.write(`<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8"><title>인보이스 — ${i.title}</title>
@@ -2269,9 +2379,12 @@ function saveProfile() {
   const name    = document.getElementById('s-name')?.value.trim() || '프리랜서님';
   const taxRate = parseFloat(document.getElementById('s-tax')?.value)||20;
   const receiptFolderUrl = document.getElementById('s-receipt')?.value.trim() || '';
+  const appName = document.getElementById('s-appname')?.value.trim() || 'MoneyLog';
   D.profile.name = name;
   D.profile.taxRate = taxRate;
   D.profile.receiptFolderUrl = receiptFolderUrl;
+  D.profile.appName = appName;
+  updateAppTitle();
   saveD(); showToast('프로필이 저장됐습니다');
 }
 
@@ -2437,6 +2550,27 @@ function loadSample() {
 /* ================================================
    CHART RENDERERS
    ================================================ */
+
+// 세금 적립 조회: 수동 입력 우선, 없으면 자산의 "세금" 계좌에서 자동 계산
+function getTaxReserved(ym) {
+  // 1) 수동 입력이 있으면 그거 사용
+  if (D.taxReserved[ym] > 0) return {amount: D.taxReserved[ym], source: 'manual'};
+  // 2) 자산 기록에서 "세금" 포함 계좌 합산
+  const assetRec = D.assets.find(a => a.yearMonth === ym);
+  if (assetRec) {
+    const taxAccounts = assetRec.accounts.filter(acc =>
+      acc.name && acc.name.includes('세금')
+    );
+    if (taxAccounts.length > 0) {
+      return {
+        amount: taxAccounts.reduce((s, a) => s + (a.amount||0), 0),
+        source: 'asset'
+      };
+    }
+  }
+  return {amount: 0, source: 'none'};
+}
+
 // 공통 Y축 단위 포맷 — 소액도 올바르게 표시
 function fmtTick(v) {
   if (v === 0) return '0';
@@ -2662,7 +2796,7 @@ function fetchAISummary() {
   const fixedTotal  = activeFixedTotal();
   const taxRate     = D.profile.taxRate || 20;
   const taxRec      = mNet > 0 ? Math.round(mNet*(taxRate/100)) : 0;
-  const taxRes      = D.taxReserved[YMKEY(cy,cm)] || 0;
+  const taxRes      = getTaxReserved(YMKEY(cy,cm)).amount;
   const odInvs      = D.invoices.filter(i => i.status==='overdue');
   const pendInvs    = D.invoices.filter(i => i.status==='pending');
   const odTotal     = odInvs.reduce((s,i)=>s+(i.amount||0),0);
@@ -3248,6 +3382,38 @@ function renderAssets() {
   const assetDist = {};
   (latest?.accounts||[]).forEach(acc=>{ assetDist[acc.name] = acc.amount||0; });
 
+  // ── 목표 자산 & 예측 계산 ─────────────────────────────
+  const goalTarget = D.assetGoal?.target || 0;
+  const goalLabel  = D.assetGoal?.label  || '목표 자산';
+  const goalPct    = goalTarget > 0 ? Math.min(100, Math.round(latestTotal / goalTarget * 100)) : 0;
+  const goalRemain = goalTarget > 0 ? Math.max(0, goalTarget - latestTotal) : 0;
+
+  // 최근 3개월 평균 월별 자산 증가액
+  const recentGrowths = [];
+  for (let i = netWorths.length-1; i >= 1 && recentGrowths.length < 3; i--) {
+    const g = netWorths[i].total - netWorths[i-1].total;
+    if (g > 0) recentGrowths.push(g);
+  }
+  const avgMonthlyGrowth = recentGrowths.length > 0
+    ? Math.round(recentGrowths.reduce((s,v)=>s+v,0) / recentGrowths.length) : 0;
+
+  // 예측: 현재 속도
+  const monthsNeeded = avgMonthlyGrowth > 0 && goalRemain > 0
+    ? Math.ceil(goalRemain / avgMonthlyGrowth) : null;
+  const predictDate = monthsNeeded ? (() => {
+    const d = new Date(); d.setMonth(d.getMonth() + monthsNeeded);
+    return d.getFullYear() + '년 ' + (d.getMonth()+1) + '월';
+  })() : null;
+
+  // 예측: 저축률 25% 향상 시나리오
+  const improvedGrowth = Math.round(avgMonthlyGrowth * 1.25);
+  const improvedMonths = improvedGrowth > 0 && goalRemain > 0
+    ? Math.ceil(goalRemain / improvedGrowth) : null;
+  const improvedDate = improvedMonths ? (() => {
+    const d = new Date(); d.setMonth(d.getMonth() + improvedMonths);
+    return d.getFullYear() + '년 ' + (d.getMonth()+1) + '월';
+  })() : null;
+
   // AI 인사이트 (rule-based)
   const insights = [];
   if (netWorths.length >= 3) {
@@ -3301,30 +3467,37 @@ function renderAssets() {
       </div>
     </div>
 
-    ${netWorths.length < 2 ? `
-    <div class="card mb20" style="text-align:center;padding:40px;">
-      <div style="font-size:36px;margin-bottom:12px;">📊</div>
-      <div style="font-size:15px;font-weight:600;margin-bottom:8px;">자산을 기록해보세요</div>
-      <p style="font-size:13px;color:var(--t2);margin-bottom:16px;line-height:1.7;">매달 통장 잔액을 기록하면<br>자산 성장 그래프를 볼 수 있어요.</p>
-      <button class="btn btn-p" onclick="openAssetModal(null)">＋ 첫 번째 기록 추가</button>
-    </div>` : `
-    <!-- 그래프 영역 -->
+    <!-- 그래프 영역: 항상 표시, 데이터 없으면 빈 안내 오버레이 -->
     <div class="g2 mb20">
-      <div class="card">
+      <div class="card" style="position:relative;">
         <div class="ct ct-sm">📈 자산 성장 곡선</div>
-        <div style="height:220px;"><canvas id="chart-asset-line"></canvas></div>
+        ${netWorths.length < 2
+          ? `<div style="height:220px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;background:var(--bg);border-radius:var(--r8);">
+              <div style="font-size:28px;">📈</div>
+              <p style="font-size:12px;color:var(--t2);text-align:center;">기록이 2개 이상이면<br>그래프가 나타납니다.</p>
+              <button class="btn btn-s btn-sm" onclick="openAssetModal(null)">＋ 기록 추가</button>
+            </div>`
+          : `<div style="height:220px;"><canvas id="chart-asset-line"></canvas></div>`}
       </div>
       <div class="card">
         <div class="ct ct-sm">🥧 자산 분포</div>
         ${Object.keys(assetDist).length>0
           ? `<div style="height:160px;margin-bottom:8px;"><canvas id="chart-asset-donut"></canvas></div><div id="asset-donut-leg" style="font-size:11px;"></div>`
-          : `<div class="es"><p>계좌 정보가 없습니다.</p></div>`}
+          : `<div style="height:160px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;background:var(--bg);border-radius:var(--r8);">
+              <div style="font-size:24px;">🥧</div>
+              <p style="font-size:12px;color:var(--t2);">계좌 정보를 입력하면<br>분포가 표시됩니다.</p>
+            </div>`}
       </div>
     </div>
     <div class="card mb20">
       <div class="ct ct-sm">📊 저축 vs 수입</div>
-      <div style="height:180px;"><canvas id="chart-savings-bar"></canvas></div>
-    </div>`}
+      ${netWorths.length < 2
+        ? `<div style="height:180px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;background:var(--bg);border-radius:var(--r8);">
+            <div style="font-size:24px;">📊</div>
+            <p style="font-size:12px;color:var(--t2);">기록이 2개 이상이면 비교 차트가 나타납니다.</p>
+          </div>`
+        : `<div style="height:180px;"><canvas id="chart-savings-bar"></canvas></div>`}
+    </div>
 
     <!-- AI 인사이트 -->
     <div class="g21 mb20">
@@ -3332,16 +3505,68 @@ function renderAssets() {
         <div class="ct ct-sm">✨ AI 인사이트</div>
         ${insights.map(i=>`<div class="ic ${i.c}" style="margin-bottom:8px;"><div class="ic-b">${i.text}</div></div>`).join('')}
       </div>
-      <div class="card">
-        <div class="ct ct-sm">목표 저축률</div>
-        <div style="font-size:40px;font-weight:800;color:var(--p);text-align:center;padding:16px 0;">${savingsGoal}%</div>
-        <div class="pb" style="height:10px;margin-bottom:8px;border-radius:5px;">
-          <div class="pf" style="width:${Math.min(100,actualSavingsRate)}%;background:${actualSavingsRate>=savingsGoal?'var(--g)':'var(--w)'};border-radius:5px;height:10px;"></div>
+      <div>
+        <!-- 목표 자산 카드 -->
+        <div class="card mb14">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+            <span class="ct ct-sm" style="margin-bottom:0;">${ESC(goalLabel)}</span>
+            <button class="btn btn-s btn-sm" onclick="openAssetGoalModal()">목표 설정</button>
+          </div>
+          ${goalTarget > 0 ? `
+          <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:8px;">
+            <div>
+              <div style="font-size:10px;color:var(--t2);margin-bottom:2px;">현재 자산</div>
+              <div style="font-size:18px;font-weight:700;color:var(--p);">${W(latestTotal)}</div>
+            </div>
+            <div style="text-align:right;">
+              <div style="font-size:10px;color:var(--t2);margin-bottom:2px;">목표</div>
+              <div style="font-size:18px;font-weight:700;">${W(goalTarget)}</div>
+            </div>
+          </div>
+          <div class="pb" style="height:10px;border-radius:5px;margin-bottom:6px;">
+            <div class="pf" style="width:${goalPct}%;background:${goalPct>=100?'var(--g)':'var(--p)'};border-radius:5px;height:10px;"></div>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--t2);margin-bottom:14px;">
+            <span style="font-weight:600;color:var(--p);">${goalPct}% 달성</span>
+            <span>남은 금액 <strong>${W(goalRemain)}</strong></span>
+          </div>` : `
+          <div style="text-align:center;padding:12px 0;color:var(--t2);font-size:13px;">
+            목표 자산을 설정해보세요!
+          </div>`}
+          <!-- 달성 예측 -->
+          ${avgMonthlyGrowth > 0 && goalTarget > 0 && goalPct < 100 ? `
+          <div style="background:var(--bg);border-radius:var(--r8);padding:12px;">
+            <div style="font-size:11px;font-weight:600;color:var(--t2);margin-bottom:10px;">📅 달성 예측</div>
+            <div style="margin-bottom:8px;">
+              <div style="font-size:11px;color:var(--t2);margin-bottom:3px;">현재 속도 유지 시 (월 +${W(avgMonthlyGrowth)})</div>
+              <div style="font-size:14px;font-weight:700;color:var(--p);">${predictDate||'—'} <span style="font-size:11px;font-weight:400;color:var(--t2);">${monthsNeeded?'(약 '+monthsNeeded+'개월 후)':''}</span></div>
+            </div>
+            <div style="border-top:1px solid var(--bd2);padding-top:8px;">
+              <div style="font-size:11px;color:var(--t2);margin-bottom:3px;">💡 저축 25% 늘리면 (월 +${W(improvedGrowth)})</div>
+              <div style="font-size:14px;font-weight:700;color:var(--g);">${improvedDate||'—'} <span style="font-size:11px;font-weight:400;color:var(--t2);">${improvedMonths?'(약 '+improvedMonths+'개월 후)':''}</span></div>
+            </div>
+          </div>` : goalPct >= 100 ? `
+          <div style="background:var(--gbg);border-radius:var(--r8);padding:12px;text-align:center;">
+            <div style="font-size:20px;margin-bottom:4px;">🎉</div>
+            <div style="font-size:13px;font-weight:600;color:var(--g);">목표 달성!</div>
+          </div>` : ''}
         </div>
-        <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--t2);margin-bottom:14px;">
-          <span>달성 ${actualSavingsRate}%</span><span>목표 ${savingsGoal}%</span>
+        <!-- 목표 저축률 -->
+        <div class="card">
+          <div class="ct ct-sm" style="margin-bottom:10px;">저축률 목표</div>
+          <div style="display:flex;align-items:center;gap:14px;margin-bottom:10px;">
+            <div style="font-size:32px;font-weight:800;color:var(--p);">${savingsGoal}%</div>
+            <div style="flex:1;">
+              <div class="pb" style="height:8px;border-radius:4px;margin-bottom:5px;">
+                <div class="pf" style="width:${Math.min(100,actualSavingsRate)}%;background:${actualSavingsRate>=savingsGoal?'var(--g)':'var(--w)'};border-radius:4px;height:8px;"></div>
+              </div>
+              <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--t2);">
+                <span>현재 ${actualSavingsRate}%</span><span>목표 ${savingsGoal}%</span>
+              </div>
+            </div>
+          </div>
+          <button class="btn btn-s btn-sm" style="width:100%;" onclick="openSavingsGoalModal()">목표 저축률 변경</button>
         </div>
-        <button class="btn btn-s" style="width:100%;" onclick="openSavingsGoalModal()">목표 저축률 변경</button>
       </div>
     </div>
 
@@ -3408,35 +3633,95 @@ function renderAssetLineChart(canvasId, netWorths) {
   });
 }
 
+function openAssetGoalModal() {
+  const g = D.assetGoal || {target:0, label:'목표 자산'};
+  openModal(`
+    <div class="mo-h">
+      <span class="mo-t">목표 자산 설정</span>
+      <button class="mo-x" onclick="closeModal()">×</button>
+    </div>
+    <div class="mo-b">
+      <div class="fg">
+        <label class="fl">목표 이름</label>
+        <input class="fc" id="ag-label" placeholder="예: 1억 모으기, 독립자금 등" value="${ESC(g.label||'목표 자산')}">
+      </div>
+      <div class="fg">
+        <label class="fl">목표 금액 (원)</label>
+        ${miHtml('ag-target', g.target||0, '100000000')}
+        <div style="font-size:11px;color:var(--t3);margin-top:4px;">현재 자산 대비 달성률과 예상 완료 시기를 자동 계산합니다.</div>
+      </div>
+    </div>
+    <div class="mo-f">
+      <button class="btn btn-s" onclick="closeModal()">취소</button>
+      <button class="btn btn-p" onclick="saveAssetGoal()">저장</button>
+    </div>`);
+}
+
+function saveAssetGoal() {
+  const label  = document.getElementById('ag-label')?.value.trim() || '목표 자산';
+  const target = parseMoney(document.getElementById('ag-target')?.value);
+  D.assetGoal = {target, label};
+  saveD(); closeModal(); renderAssets(); showToast('목표가 설정됐습니다 🎯');
+}
+
 function renderSavingsBarChart(canvasId, netWorths) {
   destroyChart('savbar');
   const ctx = document.getElementById(canvasId)?.getContext('2d');
   if (!ctx||netWorths.length<2) return;
-  const savings = netWorths.slice(1).map((n,i)=>Math.max(0,n.total-netWorths[i].total));
-  // 대응하는 수입
-  const incomes = netWorths.slice(1).map(n=>{
-    const [y,m] = n.ym.split('-').map(Number);
-    return D.transactions.filter(t=>{
-      if(t.type!=='income'||t.status!=='completed') return false;
-      const d=new Date(t.date);
-      return d.getFullYear()===y && d.getMonth()+1===m;
-    }).reduce((s,t)=>s+(t.amount||0),0);
-  });
-  CI.savbar = new Chart(ctx,{
-    type:'bar',
-    data:{
-      labels: netWorths.slice(1).map(n=>n.ym),
-      datasets:[
-        {label:'수입',   data:incomes, backgroundColor:'rgba(37,99,235,0.3)', borderColor:'#2563EB',borderWidth:1,borderRadius:4},
-        {label:'자산 증가', data:savings, backgroundColor:'rgba(22,163,74,0.5)', borderColor:'#16A34A',borderWidth:1,borderRadius:4},
+
+  // 각 기간의 자산 증가와 해당 기간 수입 계산
+  const labels  = [];
+  const savings = [];
+  const incomes = [];
+
+  for (let i = 1; i < netWorths.length; i++) {
+    const cur  = netWorths[i];
+    const prev = netWorths[i-1];
+    labels.push(cur.ym.slice(0,7));
+    savings.push(Math.max(0, cur.total - prev.total));
+
+    // 해당 월 수입 (completed 기준)
+    const [y, m] = cur.ym.split('-').map(Number);
+    const monthInc = D.transactions.filter(t => {
+      if (t.type !== 'income' || t.status !== 'completed') return false;
+      const d = new Date(t.date);
+      return d.getFullYear() === y && d.getMonth()+1 === m;
+    }).reduce((s,t) => s+(t.amount||0), 0);
+    incomes.push(monthInc);
+  }
+
+  CI.savbar = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [
+        {
+          label: '수입',
+          data: incomes,
+          backgroundColor: 'rgba(37,99,235,0.3)',
+          borderColor: '#2563EB', borderWidth:1, borderRadius:4,
+        },
+        {
+          label: '자산 증가',
+          data: savings,
+          backgroundColor: 'rgba(22,163,74,0.5)',
+          borderColor: '#16A34A', borderWidth:1, borderRadius:4,
+        },
       ]
     },
-    options:{
-      responsive:true,maintainAspectRatio:false,
-      plugins:{legend:{position:'bottom',labels:{usePointStyle:true,font:{size:11}}},tooltip:{callbacks:{label:c=>`${c.dataset.label}: ${W(c.raw)}`}}},
-      scales:{
-        y:{beginAtZero:true,ticks:{callback:v=>fmtTick(v),font:{size:10},color:'#9CA3AF'},grid:{color:'rgba(0,0,0,0.04)'}},
-        x:{ticks:{font:{size:10},color:'#9CA3AF'},grid:{display:false}},
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: {
+        legend: {position:'bottom', labels:{usePointStyle:true, font:{size:11}}},
+        tooltip: {callbacks:{label: c => `${c.dataset.label}: ${W(c.raw)}`}},
+      },
+      scales: {
+        y: {
+          beginAtZero: true,
+          ticks: {callback: v => fmtTick(v), font:{size:10}, color:'#9CA3AF'},
+          grid: {color:'rgba(0,0,0,0.04)'},
+        },
+        x: {ticks:{font:{size:10}, color:'#9CA3AF'}, grid:{display:false}},
       }
     }
   });
@@ -3517,6 +3802,14 @@ function saveAsset(id) {
   } else {
     D.assets.push({id:GID(),yearMonth:ym,accounts,note});
   }
+
+  // ★ 세금 계좌 → D.taxReserved 자동 동기화
+  const taxAccs = accounts.filter(acc => acc.name && acc.name.includes('세금'));
+  if (taxAccs.length > 0) {
+    if (!D.taxReserved) D.taxReserved = {};
+    D.taxReserved[ym] = taxAccs.reduce((s,a)=>s+(a.amount||0), 0);
+  }
+
   saveD(); closeModal(); renderAssets(); showToast(id?'수정됐습니다':'기록됐습니다 ✓');
 }
 
@@ -3553,11 +3846,12 @@ function saveSavingsGoal() {
    ================================================ */
 function openFAB() {
   switch(CUR) {
-    case 'projects':     openProjModal(null);  break;
-    case 'invoices':     openInvModal(null);   break;
-    case 'fixedcosts':   openFixedModal(null); break;
-    case 'tax':          openTaxRateModal();   break;
-    default:             openTxModal(null);    break;  // dashboard, transactions, etc.
+    case 'assets':       openAssetModal(null);  break;
+    case 'clients':      openClientModal(null); break;
+    case 'invoices':     openInvModal(null);    break;
+    case 'fixedcosts':   openFixedModal(null);  break;
+    case 'tax':          openTaxRateModal();    break;
+    default:             openTxModal(null);     break;
   }
 }
 
@@ -3566,7 +3860,8 @@ function updateFAB() {
   const fab = document.getElementById('fab');
   if (!fab) return;
   const labels = {
-    projects:   {title:'프로젝트 추가',   icon:'brief'},
+    assets:     {title:'자산 기록 추가',  icon:'forecast'},
+    clients:    {title:'클라이언트 추가', icon:'users'},
     invoices:   {title:'인보이스 작성',   icon:'file'},
     fixedcosts: {title:'고정비 추가',     icon:'repeat'},
     tax:        {title:'세율 설정',       icon:'pct'},
@@ -3591,7 +3886,18 @@ function init() {
   loadD();
   renderSidebar();
   initYearSel();
+  updateAppTitle();
   goTo('dashboard');
+}
+
+function updateAppTitle() {
+  const name = D.profile.appName || 'MoneyLog';
+  const sub  = D.profile.appSub  || '프리랜서 재무관리';
+  const el1  = document.getElementById('app-name-title');
+  const el2  = document.getElementById('app-name-sub');
+  if (el1) el1.textContent = name;
+  if (el2) el2.textContent = sub;
+  document.title = name + ' — ' + sub;
 }
 
 window.addEventListener('load', init);
